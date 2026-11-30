@@ -13,27 +13,6 @@ namespace
     constexpr std::size_t KeyLengthBytes = sizeof(std::uint16_t);
     constexpr std::size_t RowIdBytes = sizeof(PageId) + sizeof(std::uint16_t);
 
-    int compareValue(const Value &left, const Value &right)
-    {
-        if (std::holds_alternative<std::monostate>(left))
-            return std::holds_alternative<std::monostate>(right) ? 0 : -1;
-        if (std::holds_alternative<std::monostate>(right))
-            return 1;
-        if (left.index() != right.index())
-            throw std::runtime_error("Index key value types do not match");
-        return std::visit([&](const auto &a) -> int
-                          {
-            using T = std::decay_t<decltype(a)>;
-            const auto &b = std::get<T>(right);
-            if constexpr (std::is_floating_point_v<T>)
-            {
-                // A strict total ordering is required by sorting and tree routing.
-                if (std::isnan(a)) return std::isnan(b) ? 0 : 1;
-                if (std::isnan(b)) return -1;
-            }
-            return a < b ? -1 : b < a ? 1 : 0; }, left);
-    }
-
     void writeKey(ByteWriter &writer, const Row &key, const RowSchema &schema)
     {
         const auto length = RowWriter::computeSerializedRowSize(schema, key.values);
@@ -89,6 +68,27 @@ int comparePartialIndexKeys(const Row &key, const Row &target)
         if (const int order = compareValue(key.values[i], target.values[i]); order != 0)
             return order;
     return 0;
+}
+
+int compareValue(const Value &left, const Value &right)
+{
+    if (std::holds_alternative<std::monostate>(left))
+        return std::holds_alternative<std::monostate>(right) ? 0 : -1;
+    if (std::holds_alternative<std::monostate>(right))
+        return 1;
+    if (left.index() != right.index())
+        throw std::runtime_error("Index key value types do not match");
+    return std::visit([&](const auto &a) -> int
+                      {
+            using T = std::decay_t<decltype(a)>;
+            const auto &b = std::get<T>(right);
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                // A strict total ordering is required by sorting and tree routing.
+                if (std::isnan(a)) return std::isnan(b) ? 0 : 1;
+                if (std::isnan(b)) return -1;
+            }
+            return a < b ? -1 : b < a ? 1 : 0; }, left);
 }
 
 bool indexEntryLess(const LeafIndexEntry &left, const LeafIndexEntry &right)

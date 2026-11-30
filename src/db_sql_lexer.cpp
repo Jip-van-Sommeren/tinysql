@@ -202,6 +202,14 @@ bool Lexer::isKeyword(const std::string &word) const
            word == "GROUP" ||
            word == "INDEX" ||
            word == "BY" ||
+           word == "ORDER" ||
+           word == "ASC" ||
+           word == "DESC" ||
+           word == "NULLS" ||
+           word == "LAST" ||
+           word == "FIRST" ||
+           word == "LIMIT" ||
+           word == "OFFSET" ||
            word == "HAVING" ||
            word == "CREATE" ||
            word == "TABLE" ||

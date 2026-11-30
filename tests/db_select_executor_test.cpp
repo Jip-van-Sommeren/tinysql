@@ -345,7 +345,10 @@ int main()
         .from = std::make_unique<BoundTableRef>(BoundTableRef{.value = BoundNamedTableRef{"products"}}),
         .where = nullptr,
         .groupBy = {},
-        .having = nullptr};
+        .having = nullptr,
+        .orderBy = {},
+        .limit = {},
+        .offset = {}};
     grouped.projections.push_back(BoundSelectItem{
         .expr = std::make_unique<BoundColumnExpr>(0, DataType::Int),
         .outputName = "id"});
@@ -358,7 +361,10 @@ int main()
         .from = std::make_unique<BoundTableRef>(BoundTableRef{.value = BoundNamedTableRef{"products"}}),
         .where = nullptr,
         .groupBy = {},
-        .having = nullptr};
+        .having = nullptr,
+        .orderBy = {},
+        .limit = {},
+        .offset = {}};
     std::vector<std::unique_ptr<BoundExpr>> arguments;
     arguments.push_back(std::make_unique<BoundLiteralExpr>(
         Value{static_cast<std::float32_t>(0.5)}, DataType::Float));

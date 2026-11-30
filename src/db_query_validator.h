@@ -334,6 +334,13 @@ struct BoundSelectItem
     std::string outputName;
 };
 
+struct BoundOrderByItem
+{
+    std::unique_ptr<BoundExpr> expr;
+    ColumnOrdering colOrdering;
+    NullOrdering nullOrdering;
+};
+
 struct BoundSelect
 {
     // std::string tableName;
@@ -347,6 +354,12 @@ struct BoundSelect
     std::vector<std::unique_ptr<BoundExpr>> groupBy;
 
     std::unique_ptr<BoundExpr> having;
+
+    std::vector<std::unique_ptr<BoundOrderByItem>> orderBy;
+
+    std::optional<std::int64_t> limit;
+
+    std::optional<std::int64_t> offset;
 };
 
 struct BoundDelete

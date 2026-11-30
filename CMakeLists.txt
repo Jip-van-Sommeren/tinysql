@@ -157,6 +157,14 @@ if(BUILD_TESTING)
     target_link_libraries(db_group_by_having_test PRIVATE db_core)
     add_test(NAME db_group_by_having_test COMMAND db_group_by_having_test)
 
+    add_executable(db_order_by_limit_offset_test tests/db_order_by_limit_offset_test.cpp)
+    db_configure_target(db_order_by_limit_offset_test PRIVATE)
+    target_link_libraries(db_order_by_limit_offset_test PRIVATE db_core)
+    foreach(query_group parser binding select aggregate)
+        add_test(NAME db_order_by_limit_offset_${query_group}_test
+            COMMAND db_order_by_limit_offset_test ${query_group})
+    endforeach()
+
     add_executable(db_join_executor_test tests/db_join_executor_test.cpp)
     db_configure_target(db_join_executor_test PRIVATE)
     target_link_libraries(db_join_executor_test PRIVATE db_core)

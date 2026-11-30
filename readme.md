@@ -100,16 +100,17 @@ To reopen the database in another program or after the first handle has been des
 
 ## SQL support
 
-| Area | Implemented functionality |
-| --- | --- |
-| Queries | `SELECT`, expressions, aliases, `*`, qualified columns, `WHERE` |
-| Joins | Inner, left, right, full outer, and cross joins |
-| Aggregation | `GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT(expr)`, `SUM(expr)` |
-| Expressions | Arithmetic, comparisons, `AND`, `OR`, `NOT`, `IS NULL`, `IS NOT NULL`, `ABS()` |
-| Writes | `INSERT`, including multiple rows and omitted-column defaults; `UPDATE`; `DELETE` |
-| Tables and indexes | `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `DROP TABLE`, `DROP INDEX`, `TRUNCATE TABLE` |
-| Constraints | Named constraints, primary keys, unique keys, foreign keys, NOT NULL, defaults, CHECK expressions, and composite keys |
-| Schema changes | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, and `ADD CONSTRAINT ... CHECK`; other ALTER paths are still being completed |
+| Area                       | Implemented functionality                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Queries                    | `SELECT`, expressions, aliases, `*`, qualified columns, `WHERE`                                                       |
+| Joins                      | Inner, left, right, full outer, and cross joins                                                                       |
+| Aggregation                | `GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT(expr)`, `SUM(expr)`                                                          |
+| Expressions                | Arithmetic, comparisons, `AND`, `OR`, `NOT`, `IS NULL`, `IS NOT NULL`, `ABS()`                                        |
+| Writes                     | `INSERT`, including multiple rows and omitted-column defaults; `UPDATE`; `DELETE`                                     |
+| Tables and indexes         | `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `DROP TABLE`, `DROP INDEX`, `TRUNCATE TABLE`                   |
+| Constraints                | Named constraints, primary keys, unique keys, foreign keys, NOT NULL, defaults, CHECK expressions, and composite keys |
+| Schema changes             | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, and `ADD CONSTRAINT ... CHECK`                                           |
+| Result ordering and sizing | `ORDER BY`, `LIMIT`, and `OFFSET`                                                                                     |
 
 Primary-key and UNIQUE constraints create backing unique indexes. Indexes support incremental updates, ordered cursors, and bulk construction. SQL query execution currently scans tables rather than selecting indexes through a query optimizer.
 
@@ -190,27 +191,27 @@ Tests cover parsing and binding, expressions, numeric and temporal types, constr
 
 ## Project layout
 
-| Files | Responsibility |
-| --- | --- |
-| `db_sql_lexer.*`, `db_sql_parser.*` | SQL tokens and syntax trees |
-| `db_query_validator.*` | Name resolution, type checks, and bound statements |
-| `db_expression_evaluator.*`, `db_query_executor.*` | Expression and query execution |
-| `db_constraint_validator.*`, `db_row_validator.*` | Constraint and stored-row validation |
-| `db_storage_engine.*`, `db_table.*` | Database operations and table cursors |
-| `db_index.*`, `db_index_bulk.cpp`, `db_index_codec.*` | Index traversal, mutation, bulk construction, and encoding |
-| `db_buffer_manager.*`, `db_page_file.*`, `db_read.*`, `db_write.*` | Cached pages and binary storage |
-| `db_statement_recovery.*`, `db_journal_file.*`, `db_linux_file.*` | Recovery, journal records, and Linux file operations |
-| [tests/](tests/) | Test executables and fixtures |
+| Files                                                              | Responsibility                                             |
+| ------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `db_sql_lexer.*`, `db_sql_parser.*`                                | SQL tokens and syntax trees                                |
+| `db_query_validator.*`                                             | Name resolution, type checks, and bound statements         |
+| `db_expression_evaluator.*`, `db_query_executor.*`                 | Expression and query execution                             |
+| `db_constraint_validator.*`, `db_row_validator.*`                  | Constraint and stored-row validation                       |
+| `db_storage_engine.*`, `db_table.*`                                | Database operations and table cursors                      |
+| `db_index.*`, `db_index_bulk.cpp`, `db_index_codec.*`              | Index traversal, mutation, bulk construction, and encoding |
+| `db_buffer_manager.*`, `db_page_file.*`, `db_read.*`, `db_write.*` | Cached pages and binary storage                            |
+| `db_statement_recovery.*`, `db_journal_file.*`, `db_linux_file.*`  | Recovery, journal records, and Linux file operations       |
+| [tests/](tests/)                                                   | Test executables and fixtures                              |
 
 All implementation files listed above are under [src/](src/).
 
 ## Current limitations
 
-- The SQL dialect currently lacks `ORDER BY`, `LIMIT`, `DISTINCT`, subqueries, views, triggers, and user-managed `BEGIN`/`COMMIT` transactions.
+- The SQL dialect currently lacks `DISTINCT`, subqueries, views, triggers, and user-managed `BEGIN`/`COMMIT` transactions.
 - Recovery operates at statement boundaries; there is no concurrent transaction or MVCC implementation.
 - Query results and several intermediate operations are materialized in memory. Joins use nested loops.
 - A stored row must fit on one data page, including its overhead; oversized rows are rejected.
 - Function calls in stored CHECK and DEFAULT expressions are not supported. `AVG`, `MIN`, `MAX`, and other declared function IDs are not yet implemented as SQL functions.
 - CREATE TABLE cannot currently bind a foreign key referencing the table being created.
-- ALTER support is still evolving, particularly table renaming and backing-index cleanup when dropping constraints. `ALTER COLUMN ... SET/DROP NOT NULL` is not currently parsed.
+
 - Type arguments such as `VARCHAR(n)` or `DECIMAL(p, s)` are parsed but are not enforced as length or precision declarations.

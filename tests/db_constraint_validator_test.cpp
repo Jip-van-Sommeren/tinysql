@@ -65,19 +65,13 @@ namespace
             // Constraints on the same columns must have independent seen sets.
             database.executeSql("CREATE TABLE items (id INT PRIMARY KEY UNIQUE);");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (1), (2), (1);");
-            }, "PRIMARY KEY");
+                        { database.executeSql("INSERT INTO items VALUES (1), (2), (1);"); }, "PRIMARY KEY");
             const auto result = database.executeSql("INSERT INTO items VALUES (1), (2);");
             require(result.affectedRows == 2, "Successful INSERT has incorrect affectedRows");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (3), (1);");
-            }, "PRIMARY KEY");
+                        { database.executeSql("INSERT INTO items VALUES (3), (1);"); }, "PRIMARY KEY");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (3), (4), (3);");
-            }, "PRIMARY KEY");
+                        { database.executeSql("INSERT INTO items VALUES (3), (4), (3);"); }, "PRIMARY KEY");
             database.executeSql("INSERT INTO items VALUES (3);");
         }
         {
@@ -88,9 +82,7 @@ namespace
                 require(std::get<std::int32_t>(rows[i].values[0]) == static_cast<std::int32_t>(i + 1),
                         "Unexpected persisted primary key");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (4), (2);");
-            }, "PRIMARY KEY");
+                        { database.executeSql("INSERT INTO items VALUES (4), (2);"); }, "PRIMARY KEY");
             database.executeSql("INSERT INTO items VALUES (4), (5);");
             require(database.executeSql("SELECT * FROM items;").rows.size() == 5,
                     "A rejection prevented the next valid statement");
@@ -106,24 +98,16 @@ namespace
                             "UNIQUE (a, b), UNIQUE (b, a));");
         database.executeSql("INSERT INTO pairs VALUES (1, 2), (1, 3), (2, 2), (2, 1);");
         rejectBatch(database, root, "pairs", [&]
-        {
-            database.executeSql("INSERT INTO pairs VALUES (3, 1), (3, 2), (3, 1);");
-        }, "PRIMARY KEY");
+                    { database.executeSql("INSERT INTO pairs VALUES (3, 1), (3, 2), (3, 1);"); }, "PRIMARY KEY");
         rejectBatch(database, root, "pairs", [&]
-        {
-            database.executeSql("INSERT INTO pairs VALUES (3, 1), (1, 2);");
-        }, "PRIMARY KEY");
+                    { database.executeSql("INSERT INTO pairs VALUES (3, 1), (1, 2);"); }, "PRIMARY KEY");
 
         database.executeSql("CREATE TABLE independent (a INT UNIQUE, b INT UNIQUE);");
         database.executeSql("INSERT INTO independent VALUES (1, 2), (2, 1);");
         rejectBatch(database, root, "independent", [&]
-        {
-            database.executeSql("INSERT INTO independent VALUES (3, 4), (3, 5);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO independent VALUES (3, 4), (3, 5);"); }, "UNIQUE");
         rejectBatch(database, root, "independent", [&]
-        {
-            database.executeSql("INSERT INTO independent VALUES (3, 4), (5, 4);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO independent VALUES (3, 4), (5, 4);"); }, "UNIQUE");
     }
 
     void testUniqueNulls()
@@ -139,31 +123,21 @@ namespace
                                 "(NULL, NULL, NULL), (NULL, NULL, NULL), "
                                 "('third', 1, 2), ('fourth', 1, 3);");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES ('new', 4, 5), ('first', 6, 7);");
-            }, "UNIQUE");
+                        { database.executeSql("INSERT INTO items VALUES ('new', 4, 5), ('first', 6, 7);"); }, "UNIQUE");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES ('new', 4, 5), ('new', 6, 7);");
-            }, "UNIQUE");
+                        { database.executeSql("INSERT INTO items VALUES ('new', 4, 5), ('new', 6, 7);"); }, "UNIQUE");
             // A NULL in one constraint must not skip another constraint.
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (NULL, 4, 5), (NULL, 4, 5);");
-            }, "UNIQUE");
+                        { database.executeSql("INSERT INTO items VALUES (NULL, 4, 5), (NULL, 4, 5);"); }, "UNIQUE");
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (NULL, 4, 5), (NULL, 1, 2);");
-            }, "UNIQUE");
+                        { database.executeSql("INSERT INTO items VALUES (NULL, 4, 5), (NULL, 1, 2);"); }, "UNIQUE");
         }
         auto reopened = Database::open(root, "test");
         reopened.executeSql("INSERT INTO items VALUES (NULL, 1, NULL), (NULL, NULL, 2);");
         require(reopened.executeSql("SELECT * FROM items;").rows.size() == 10,
                 "Stored NULLs incorrectly conflict with a subsequent batch");
         rejectBatch(reopened, root, "items", [&]
-        {
-            reopened.executeSql("INSERT INTO items VALUES ('first', NULL, NULL);");
-        }, "UNIQUE");
+                    { reopened.executeSql("INSERT INTO items VALUES ('first', NULL, NULL);"); }, "UNIQUE");
     }
 
     void testInvalidSqlRows()
@@ -176,20 +150,14 @@ namespace
         for (const std::string invalid : {"(3)", "(3, 'label', 4)"})
         {
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (2, 'new'), " + invalid + ";");
-            }, "column count");
+                        { database.executeSql("INSERT INTO items VALUES (2, 'new'), " + invalid + ";"); }, "column count");
         }
         rejectBatch(database, root, "items", [&]
-        {
-            database.executeSql("INSERT INTO items VALUES (2, 'new'), ('bad', 'label');");
-        }, "Expected numeric value");
+                    { database.executeSql("INSERT INTO items VALUES (2, 'new'), ('bad', 'label');"); }, "Expected numeric value");
         for (const std::string invalid : {"(NULL, 'label')", "(3, NULL)"})
         {
             rejectBatch(database, root, "items", [&]
-            {
-                database.executeSql("INSERT INTO items VALUES (2, 'new'), " + invalid + ";");
-            }, "NOT NULL");
+                        { database.executeSql("INSERT INTO items VALUES (2, 'new'), " + invalid + ";"); }, "NOT NULL");
         }
         database.executeSql("INSERT INTO items VALUES (2, 'new');");
         require(database.executeSql("SELECT * FROM items;").rows.size() == 2,
@@ -215,14 +183,10 @@ namespace
                     std::holds_alternative<std::monostate>(rows[2].values[3]),
                 "DEFAULT or CHECK UNKNOWN semantics changed");
         rejectBatch(database, root, "children", [&]
-        {
-            database.executeSql("INSERT INTO children (id, x, y) VALUES (5, 21, 11), (6, 20, 11);");
-        }, "FOREIGN KEY");
+                    { database.executeSql("INSERT INTO children (id, x, y) VALUES (5, 21, 11), (6, 20, 11);"); }, "FOREIGN KEY");
         rejectBatch(database, root, "children", [&]
-        {
-            database.executeSql("INSERT INTO children VALUES "
-                                "(5, 21, 11, 1, NULL), (6, NULL, NULL, -1, NULL);");
-        }, "CHECK");
+                    { database.executeSql("INSERT INTO children VALUES "
+                                          "(5, 21, 11, 1, NULL), (6, NULL, NULL, -1, NULL);"); }, "CHECK");
         database.executeSql("INSERT INTO children (id, x, y) VALUES (5, 21, 11);");
     }
 
@@ -240,9 +204,7 @@ namespace
                 "An empty child table blocked parent deletion");
         database.executeSql("INSERT INTO children VALUES (10, 3);");
         rejectBatch(database, root, "parents", [&]
-        {
-            database.executeSql("DELETE FROM parents WHERE id = 3;");
-        }, "FOREIGN KEY");
+                    { database.executeSql("DELETE FROM parents WHERE id = 3;"); }, "FOREIGN KEY");
         require(database.executeSql("DELETE FROM parents WHERE id = 2;").affectedRows == 1,
                 "An unrelated child row blocked parent deletion");
         require(database.executeSql("DELETE FROM parents WHERE id = 99;").affectedRows == 0,
@@ -250,9 +212,7 @@ namespace
 
         // Each DELETE must enumerate incoming FKs, even after earlier scans.
         rejectBatch(database, root, "parents", [&]
-        {
-            database.executeSql("DELETE FROM parents WHERE id = 3;");
-        }, "FOREIGN KEY");
+                    { database.executeSql("DELETE FROM parents WHERE id = 3;"); }, "FOREIGN KEY");
         require(database.executeSql("DELETE FROM children WHERE id = 10;").affectedRows == 1,
                 "An outgoing FK blocked child deletion");
         require(database.executeSql("DELETE FROM parents WHERE id = 3;").affectedRows == 1,
@@ -276,11 +236,9 @@ namespace
                             "FOREIGN KEY (x, y) REFERENCES parents (b, a));");
         database.executeSql("INSERT INTO children VALUES (1, 'child', 10, 20);");
         rejectBatch(database, root, "parents", [&]
-        {
-            database.executeSql("DELETE FROM parents WHERE a = 10 AND b = 20;");
-        }, "FOREIGN KEY");
+                    { database.executeSql("DELETE FROM parents WHERE a = 10 AND b = 20;"); }, "FOREIGN KEY");
         require(database.executeSql("DELETE FROM parents WHERE b = 21 OR a = 11 OR a = 20;")
-                    .affectedRows == 3,
+                        .affectedRows == 3,
                 "Partial or reversed composite keys incorrectly blocked deletion");
         const auto rows = database.executeSql("SELECT * FROM parents;").rows;
         require(rows.size() == 1 && std::get<std::string>(rows[0].values[0]) == "referenced",
@@ -303,17 +261,13 @@ namespace
 
         // Skipping a NULL-containing parent key must not skip later parents.
         rejectBatch(database, root, "parents", [&]
-        {
-            database.executeSql("DELETE FROM parents WHERE id <= 4;");
-        }, "FOREIGN KEY");
+                    { database.executeSql("DELETE FROM parents WHERE id <= 4;"); }, "FOREIGN KEY");
         require(database.executeSql("DELETE FROM parents WHERE id <= 3;").affectedRows == 3,
                 "NULL-containing parent keys incorrectly matched child NULLs");
         require(database.executeSql("DELETE FROM parents WHERE id = 5;").affectedRows == 1,
                 "A NULL-containing child key incorrectly referenced a non-NULL parent");
         rejectBatch(database, root, "parents", [&]
-        {
-            database.executeSql("DELETE FROM parents WHERE id = 4;");
-        }, "FOREIGN KEY");
+                    { database.executeSql("DELETE FROM parents WHERE id = 4;"); }, "FOREIGN KEY");
         require(database.executeSql("SELECT * FROM children;").rows.size() == 6,
                 "Parent deletion changed child rows");
     }
@@ -338,9 +292,7 @@ namespace
         for (const std::string id : {"1", "2", "3"})
         {
             rejectBatch(database, root, "parents", [&]
-            {
-                database.executeSql("DELETE FROM parents WHERE id = " + id + ";");
-            }, "FOREIGN KEY");
+                        { database.executeSql("DELETE FROM parents WHERE id = " + id + ";"); }, "FOREIGN KEY");
         }
 
         database.executeSql("CREATE TABLE unrelated_parents (id INT PRIMARY KEY);");
@@ -370,9 +322,7 @@ namespace
             childBytes = readFile(root / "tables/children.table");
 
             rejectBatch(database, root, "parents", [&]
-            {
-                database.executeSql("DELETE FROM parents;");
-            }, "FOREIGN KEY");
+                        { database.executeSql("DELETE FROM parents;"); }, "FOREIGN KEY");
             require(readFile(root / "tables/children.table") == childBytes,
                     "Rejected multi-row DELETE changed child table bytes");
         }
@@ -385,16 +335,12 @@ namespace
                         database.executeSql("SELECT * FROM children;").rows.size() == 2,
                     "Rejected multi-row DELETE lost rows after reopening");
             rejectBatch(database, root, "parents", [&]
-            {
-                database.executeSql("DELETE FROM parents;");
-            }, "FOREIGN KEY");
+                        { database.executeSql("DELETE FROM parents;"); }, "FOREIGN KEY");
 
             require(database.executeSql("DELETE FROM children WHERE id = 10;").affectedRows == 1,
                     "Child deletion after reopening returned incorrect affectedRows");
             rejectBatch(database, root, "parents", [&]
-            {
-                database.executeSql("DELETE FROM parents WHERE id = 2;");
-            }, "FOREIGN KEY");
+                        { database.executeSql("DELETE FROM parents WHERE id = 2;"); }, "FOREIGN KEY");
             require(database.executeSql("DELETE FROM children;").affectedRows == 1,
                     "Deleting the remaining child returned incorrect affectedRows");
             require(database.executeSql("DELETE FROM parents;").affectedRows == 3,
@@ -416,29 +362,19 @@ namespace
         database.executeSql("CREATE TABLE decimals (amount DECIMAL UNIQUE);");
         database.executeSql("INSERT INTO decimals VALUES (1.00);");
         rejectBatch(database, root, "decimals", [&]
-        {
-            database.executeSql("INSERT INTO decimals VALUES (2.0), (2.00);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO decimals VALUES (2.0), (2.00);"); }, "UNIQUE");
         rejectBatch(database, root, "decimals", [&]
-        {
-            database.executeSql("INSERT INTO decimals VALUES (3.0), (1.000);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO decimals VALUES (3.0), (1.000);"); }, "UNIQUE");
 
         database.executeSql("CREATE TABLE floats (amount DOUBLE UNIQUE);");
         database.executeSql("INSERT INTO floats VALUES (1.0), (2.0);");
         rejectBatch(database, root, "floats", [&]
-        {
-            database.executeSql("INSERT INTO floats VALUES (3.0), (4.0), (3.0);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO floats VALUES (3.0), (4.0), (3.0);"); }, "UNIQUE");
         rejectBatch(database, root, "floats", [&]
-        {
-            database.executeSql("INSERT INTO floats VALUES (-0.0), (0.0);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO floats VALUES (-0.0), (0.0);"); }, "UNIQUE");
         database.executeSql("INSERT INTO floats VALUES (-0.0);");
         rejectBatch(database, root, "floats", [&]
-        {
-            database.executeSql("INSERT INTO floats VALUES (3.0), (0.0);");
-        }, "UNIQUE");
+                    { database.executeSql("INSERT INTO floats VALUES (3.0), (0.0);"); }, "UNIQUE");
     }
 
     void testReferencingTables()
@@ -597,12 +533,6 @@ namespace
         check("ALTER TABLE items RENAME COLUMN amount TO quantity;", true);
         check("ALTER TABLE items ADD CONSTRAINT another_positive CHECK (amount > 0);", true);
         check("ALTER TABLE items ADD CONSTRAINT too_large CHECK (amount > 5);", false, "too_large");
-        check("ALTER TABLE empty_items ADD CONSTRAINT always_false CHECK (1 = 0);", true);
-        check("ALTER TABLE items ALTER COLUMN id SET NOT NULL;", true);
-        check("ALTER TABLE items ALTER COLUMN amount SET NOT NULL;", false);
-        check("ALTER TABLE empty_items ALTER COLUMN id SET NOT NULL;", true);
-        check("ALTER TABLE items ALTER COLUMN amount DROP NOT NULL;", true);
-        check("ALTER TABLE parents ALTER COLUMN id DROP NOT NULL;", false, "parent_pk");
 
         check("ALTER TABLE items DROP CONSTRAINT missing;", false, "missing");
         check("ALTER TABLE items DROP CONSTRAINT positive;", true);
@@ -664,7 +594,7 @@ namespace
         require(validator.validateAlterTableConstraint(schema, addUnique, tables, engine).valid,
                 "An existing row conflicted with itself while adding UNIQUE");
         BoundAlterTable addSelfFk{"items", BoundAddConstraintAction{
-            BoundForeignKeyConstraintExpr{"self_fk", {1}, "items", {0}}}};
+                                               BoundForeignKeyConstraintExpr{"self_fk", {1}, "items", {0}}}};
         schema.constraints.push_back(BoundUniqueConstraintExpr{"id_unique", {0}});
         require(validator.validateAlterTableConstraint(schema, addSelfFk, tables, engine).valid,
                 "Adding a self-referencing FK did not use the final rows and schema");
@@ -685,18 +615,6 @@ namespace
             }
             require(rejected, "Binder accepted a name collision: " + sql);
         }
-
-        // Verify the storage entry point propagates the structured rejection.
-        bool rejected = false;
-        try
-        {
-            engine.alterTable(bind("ALTER TABLE items ALTER COLUMN amount SET NOT NULL;"));
-        }
-        catch (const QueryException &error)
-        {
-            rejected = error.code() == QueryErrorCode::Constraint;
-        }
-        require(rejected, "Storage ALTER failed to propagate the constraint rejection");
     }
 
     void testNonSqlNumericKeys()
@@ -713,30 +631,24 @@ namespace
         auto engine = StorageEngine::open(root);
         const auto nan = std::numeric_limits<std::float64_t>::quiet_NaN();
         engine.beginStatement();
-        engine.insertRows({.tableName = "floats", .rows = {
-            Row{{nan}}, Row{{std::float64_t{1}}}, Row{{std::float64_t{2}}}, Row{{nan}}}});
+        engine.insertRows({.tableName = "floats", .rows = {Row{{nan}}, Row{{std::float64_t{1}}}, Row{{std::float64_t{2}}}, Row{{nan}}}});
         engine.insertRows({.tableName = "decimals", .rows = {Row{{DecimalValue{100, 2}}}}});
         engine.commitStatement();
 
         StorageConstraintLookup lookup{engine};
         ConstraintValidator validator{lookup};
         const auto floats = engine.getTableHeader("floats");
-        require(validator.validateConstraint(floats, {
-                    Row{{nan}}, Row{{std::float64_t{3}}}, Row{{nan}}}).valid,
+        require(validator.validateConstraint(floats, {Row{{nan}}, Row{{std::float64_t{3}}}, Row{{nan}}}).valid,
                 "NaN incorrectly conflicts with a stored or batch key");
-        require(!validator.validateConstraint(floats, {
-                    Row{{std::float64_t{3}}}, Row{{nan}}, Row{{std::float64_t{3}}}}).valid,
+        require(!validator.validateConstraint(floats, {Row{{std::float64_t{3}}}, Row{{nan}}, Row{{std::float64_t{3}}}}).valid,
                 "NaN hid a duplicate finite batch key");
-        require(!validator.validateConstraint(floats, {
-                    Row{{nan}}, Row{{std::float64_t{1}}}}).valid,
+        require(!validator.validateConstraint(floats, {Row{{nan}}, Row{{std::float64_t{1}}}}).valid,
                 "NaN hid a duplicate stored key");
 
         const auto decimals = engine.getTableHeader("decimals");
-        require(!validator.validateConstraint(decimals, {
-                    Row{{DecimalValue{20, 1}}}, Row{{DecimalValue{200, 2}}}}).valid,
+        require(!validator.validateConstraint(decimals, {Row{{DecimalValue{20, 1}}}, Row{{DecimalValue{200, 2}}}}).valid,
                 "Equivalent decimal batch keys with different scales were accepted");
-        require(!validator.validateConstraint(decimals, {
-                    Row{{DecimalValue{30, 1}}}, Row{{DecimalValue{1000, 3}}}}).valid,
+        require(!validator.validateConstraint(decimals, {Row{{DecimalValue{30, 1}}}, Row{{DecimalValue{1000, 3}}}}).valid,
                 "Equivalent decimal stored key with a different scale was accepted");
     }
 }

@@ -10,6 +10,7 @@ int comparePartialIndexKeys(const Row &key, const Row &target);
 bool indexEntryLess(const LeafIndexEntry &left, const LeafIndexEntry &right);
 bool indexKeyHasNull(const Row &key);
 bool indexKeyHasNaN(const Row &key);
+int compareValue(const Value &left, const Value &right);
 
 LeafIndexEntry decodeLeafIndexEntry(std::span<const std::byte> bytes, const RowSchema &schema);
 InternalIndexEntry decodeInternalIndexEntry(std::span<const std::byte> bytes, const RowSchema &schema);

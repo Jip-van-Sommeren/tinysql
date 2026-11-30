@@ -77,6 +77,14 @@ ColumnExpr::ColumnExpr(std::vector<std::string> parts)
     : Expr(ExprKind::ColumnReference),
       parts(std::move(parts)) {}
 
+OrderByItem::OrderByItem(
+
+    std::unique_ptr<Expr> expr, ColumnOrdering colOrdering, NullOrdering nullOrdering) : expr(std::move(expr)),
+                                                                                         colOrdering(std::move(colOrdering)),
+                                                                                         nullOrdering(std::move(nullOrdering))
+{
+}
+
 NumberExpr::NumberExpr(NumberValue value)
     : Expr(ExprKind::Literal),
       value(value) {}
@@ -169,12 +177,23 @@ SelectStatement::SelectStatement(
     std::unique_ptr<TableRef> from,
     std::unique_ptr<Expr> where,
     std::vector<std::unique_ptr<Expr>> groupBy,
-    std::unique_ptr<Expr> having)
+    std::unique_ptr<Expr> having,
+    std::vector<std::unique_ptr<OrderByItem>> orderBy,
+    std::unique_ptr<Expr> limit,
+    std::unique_ptr<Expr> offset
+
+    )
     : selectList(std::move(selectList)),
       from(std::move(from)),
       where(std::move(where)),
       groupBy(std::move(groupBy)),
-      having(std::move(having)) {}
+      having(std::move(having)),
+      orderBy(std::move(orderBy)),
+      limit(std::move(limit)),
+      offset(std::move(offset))
+
+{
+}
 
 DeleteStatement::DeleteStatement(
     std::unique_ptr<TableRef> from,
@@ -893,6 +912,122 @@ std::unique_ptr<Expr> Parser::parseOptionalHaving()
     return nullptr;
 }
 
+std::vector<std::unique_ptr<OrderByItem>> Parser::parseOptionalOrderBy()
+{
+    if (matchKeyword("ORDER"))
+    {
+        expectKeyword("BY");
+        std::vector<std::unique_ptr<OrderByItem>> result{};
+        auto expr = parseExpression();
+        auto order{ColumnOrdering::Default};
+        if (matchKeyword("DESC"))
+        {
+            order = ColumnOrdering::Desc;
+        }
+        else if (matchKeyword("ASC"))
+        {
+            order = ColumnOrdering::Asc;
+        }
+
+        auto nullOrder{NullOrdering::Default};
+        if (matchKeyword("NULLS"))
+        {
+            if (matchKeyword("LAST"))
+            {
+                nullOrder = NullOrdering::Last;
+            }
+            else if (matchKeyword("FIRST"))
+            {
+                nullOrder = NullOrdering::First;
+            }
+            else
+            {
+                throw QueryException(QueryErrorCode::Syntax, "Expected LAST or FIRST found: " + peek().text);
+            }
+        }
+        result.push_back(std::make_unique<OrderByItem>(OrderByItem{std::move(expr), std::move(order), std::move(nullOrder)}));
+        while (match(TokenType::Comma))
+        {
+            auto expr = parseExpression();
+            auto order{ColumnOrdering::Default};
+            if (matchKeyword("DESC"))
+            {
+                order = ColumnOrdering::Desc;
+            }
+            else if (matchKeyword("ASC"))
+            {
+                order = ColumnOrdering::Asc;
+            }
+
+            auto nullOrder{NullOrdering::Default};
+            if (matchKeyword("NULLS"))
+            {
+                if (matchKeyword("LAST"))
+                {
+                    nullOrder = NullOrdering::Last;
+                }
+                else if (matchKeyword("FIRST"))
+                {
+                    nullOrder = NullOrdering::First;
+                }
+                else
+                {
+                    throw QueryException(QueryErrorCode::Syntax, "Expected LAST or FIRST found: " + peek().text);
+                }
+            }
+            result.push_back(std::make_unique<OrderByItem>(OrderByItem{std::move(expr), std::move(order), std::move(nullOrder)}));
+        }
+        return result;
+    }
+
+    return {};
+}
+
+std::unique_ptr<Expr> Parser::parseOptionalLimit()
+{
+    if (matchKeyword("LIMIT"))
+    {
+        return parseBigIntLiteral();
+    }
+
+    return nullptr;
+}
+
+std::unique_ptr<Expr> Parser::parseOptionalOffset()
+{
+    if (matchKeyword("OFFSET"))
+    {
+        return parseBigIntLiteral();
+    }
+
+    return nullptr;
+}
+
+std::unique_ptr<Expr> Parser::parseBigIntLiteral()
+{
+    const auto token = expect(TokenType::Number);
+
+    std::int64_t value{};
+    const auto *begin = token.text.data();
+    const auto *end = begin + token.text.size();
+    const auto parsed = std::from_chars(begin, end, value);
+
+    if (parsed.ec == std::errc::result_out_of_range)
+    {
+        throw QueryNumericOverflow(
+            "BIGINT literal is out of range: " + token.text);
+    }
+
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
+    {
+        throw QueryException(
+            QueryErrorCode::Syntax,
+            "Expected a BIGINT literal");
+    }
+
+    return std::make_unique<NumberExpr>(NumberValue{value});
+}
+
 SelectStatement Parser::parseSelectStatement()
 {
     expectKeyword("SELECT");
@@ -902,6 +1037,9 @@ SelectStatement Parser::parseSelectStatement()
     auto where = parseOptionalWhere();
     auto groupBy = parseOptionalGroupBy();
     auto having = parseOptionalHaving();
+    auto orderBy = parseOptionalOrderBy();
+    auto limit = parseOptionalLimit();
+    auto offset = parseOptionalOffset();
     finishStatement();
 
     return SelectStatement{
@@ -909,7 +1047,12 @@ SelectStatement Parser::parseSelectStatement()
         std::make_unique<TableRef>(std::move(from)),
         std::move(where),
         std::move(groupBy),
-        std::move(having)};
+        std::move(having),
+        std::move(orderBy),
+        std::move(limit),
+        std::move(offset)
+
+    };
 }
 
 DeleteStatement Parser::parseDeleteStatement()

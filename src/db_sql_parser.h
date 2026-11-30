@@ -331,6 +331,30 @@ struct ForeignKeyReference
     }
 };
 
+enum class NullOrdering
+{
+    Default,
+    First,
+    Last
+};
+
+enum class ColumnOrdering
+{
+    Default,
+    Asc,
+    Desc
+};
+
+struct OrderByItem
+{
+    std::unique_ptr<Expr> expr;
+    ColumnOrdering colOrdering;
+    NullOrdering nullOrdering;
+
+    OrderByItem(
+        std::unique_ptr<Expr> expr, ColumnOrdering colOrdering, NullOrdering nullOrdering);
+};
+
 enum class JoinType
 {
     Inner,
@@ -379,13 +403,21 @@ struct SelectStatement
     std::unique_ptr<Expr> where;
     std::vector<std::unique_ptr<Expr>> groupBy;
     std::unique_ptr<Expr> having;
+    std::vector<std::unique_ptr<OrderByItem>> orderBy;
+    std::unique_ptr<Expr> limit;
+    std::unique_ptr<Expr> offset;
 
     SelectStatement(
         std::vector<std::unique_ptr<SelectItem>> selectList,
         std::unique_ptr<TableRef> from,
         std::unique_ptr<Expr> where,
         std::vector<std::unique_ptr<Expr>> groupBy,
-        std::unique_ptr<Expr> having);
+        std::unique_ptr<Expr> having,
+        std::vector<std::unique_ptr<OrderByItem>> orderBy,
+        std::unique_ptr<Expr> limit,
+        std::unique_ptr<Expr> offset
+
+    );
 };
 
 struct DeleteStatement
@@ -635,6 +667,12 @@ private:
     std::unique_ptr<Expr> parseMultiplicative();
     std::unique_ptr<Expr> parseComparison();
     std::unique_ptr<Expr> parseArithmeticUnary();
+
+    std::unique_ptr<Expr> parseOptionalLimit();
+    std::vector<std::unique_ptr<OrderByItem>> parseOptionalOrderBy();
+    std::unique_ptr<Expr> parseOptionalOffset();
+
+    std::unique_ptr<Expr> parseBigIntLiteral();
 
     std::unique_ptr<Expr> parsePrimary();
 

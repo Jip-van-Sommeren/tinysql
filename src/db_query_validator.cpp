@@ -1170,6 +1170,95 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
             throw QueryException(QueryErrorCode::Validation, "Expected a boolean or NULL in HAVING");
         }
     }
+    std::vector<std::unique_ptr<BoundOrderByItem>> orderBy{};
+    orderBy.reserve(statement.orderBy.size());
+    if (!statement.orderBy.empty())
+    {
+
+        for (const auto &orderByItem : statement.orderBy)
+        {
+            if (isNumericLiteral(*orderByItem->expr))
+            {
+                throw QueryException(
+                    QueryErrorCode::Validation,
+                    "Positional references in ORDER BY are not supported");
+            }
+
+            std::unique_ptr<BoundExpr> boundExpr;
+
+            const auto *column =
+                dynamic_cast<const ColumnExpr *>(orderByItem->expr.get());
+
+            if (column && column->parts.size() == 1)
+            {
+                const auto &name = column->parts.front();
+
+                for (const auto &projection : projections)
+                {
+                    if (projection.outputName != name)
+                        continue;
+
+                    if (boundExpr)
+                    {
+                        throw QueryException(
+                            QueryErrorCode::Validation,
+                            "Ambiguous output name in ORDER BY: " + name);
+                    }
+
+                    boundExpr = projection.expr->clone();
+                }
+            }
+
+            if (!boundExpr)
+            {
+                boundExpr = bindExpr(*orderByItem->expr, true);
+            }
+
+            orderBy.push_back(std::make_unique<BoundOrderByItem>(
+                BoundOrderByItem{
+                    std::move(boundExpr),
+                    orderByItem->colOrdering,
+                    orderByItem->nullOrdering}));
+        }
+    }
+
+    std::optional<std::int64_t> limit{};
+
+    if (statement.limit)
+    {
+        const auto limitExpr = bindExpr(*statement.limit, false);
+
+        if (limitExpr->kind() != BoundExprKind::Literal ||
+            limitExpr->type() != DataType::BigInt)
+        {
+            throw QueryException(
+                QueryErrorCode::Validation,
+                "Expected a BIGINT literal in LIMIT");
+        }
+
+        const auto &literal =
+            static_cast<const BoundLiteralExpr &>(*limitExpr);
+
+        limit = std::get<std::int64_t>(literal.value);
+    }
+    std::optional<std::int64_t> offset{};
+    if (statement.offset)
+    {
+        const auto offsetExpr = bindExpr(*statement.offset, false);
+
+        if (offsetExpr->kind() != BoundExprKind::Literal ||
+            offsetExpr->type() != DataType::BigInt)
+        {
+            throw QueryException(
+                QueryErrorCode::Validation,
+                "Expected a BIGINT literal in LIMIT");
+        }
+
+        const auto &literal =
+            static_cast<const BoundLiteralExpr &>(*offsetExpr);
+
+        offset = std::get<std::int64_t>(literal.value);
+    }
 
     return BoundSelect{
         .projections = std::move(projections),
@@ -1177,7 +1266,12 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
 
         .where = std::move(where),
         .groupBy = std::move(groupBy),
-        .having = std::move(having)};
+        .having = std::move(having),
+        .orderBy = std::move(orderBy),
+        .limit = std::move(limit),
+        .offset = std::move(offset)
+
+    };
 }
 
 Column QueryValidator::bindColumnDefinition(

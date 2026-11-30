@@ -5,6 +5,7 @@
 #include "db_expression_evaluator.h"
 #include "db_query_validator.h"
 #include "db_table.h"
+#include "db_index_codec.h"
 
 #include <cstdint>
 #include <limits>
@@ -15,9 +16,40 @@
 #include <variant>
 #include <vector>
 #include <map>
+#include <print>
 
 namespace
 {
+
+    int compare(const Row &a, const Row &b, const BoundOrderByItem &term)
+    {
+        const Value left = evaluateValue(*term.expr, a);
+        const Value right = evaluateValue(*term.expr, b);
+
+        const bool descending = term.colOrdering == ColumnOrdering::Desc;
+
+        // std::println("Descending: {}", descending);
+
+        // Default policy: ASC NULLS FIRST, DESC NULLS LAST.
+        const bool nullsFirst =
+            term.nullOrdering == NullOrdering::First ||
+            (term.nullOrdering == NullOrdering::Default && !descending);
+
+        const bool leftNull = std::holds_alternative<std::monostate>(left);
+        const bool rightNull = std::holds_alternative<std::monostate>(right);
+
+        if (leftNull || rightNull)
+        {
+            if (leftNull && rightNull)
+                return 0;
+
+            return leftNull == nullsFirst ? -1 : 1;
+        }
+
+        const int cmp = compareValue(left, right);
+        return descending ? -cmp : cmp;
+    }
+
     bool containsAggregate(const BoundExpr &expr)
     {
 
@@ -324,6 +356,24 @@ namespace
             preparedHaving = select.having->clone();
             prepareAggregateProjection(preparedHaving, aggregates, select.groupBy);
         }
+
+        std::vector<BoundOrderByItem> preparedOrderBy;
+        preparedOrderBy.reserve(select.orderBy.size());
+
+        for (const auto &term : select.orderBy)
+        {
+            auto expr = term->expr->clone();
+
+            prepareAggregateProjection(
+                expr, aggregates, select.groupBy);
+
+            BoundOrderByItem prepared;
+            prepared.expr = std::move(expr);
+            prepared.colOrdering = term->colOrdering;
+            prepared.nullOrdering = term->nullOrdering;
+
+            preparedOrderBy.push_back(std::move(prepared));
+        }
         std::map<std::vector<Value>, std::vector<AggregateState>> groupAggregates{};
 
         for (const auto &row : rows)
@@ -389,6 +439,15 @@ namespace
             {
                 result.values.push_back(evaluateValue(*projection, aggregateRow));
             }
+            if (select.offset && select.offset.value() > 0)
+            {
+                return {};
+            }
+
+            if (select.limit && select.limit.value() < 1)
+            {
+                return {};
+            }
             return {result};
         }
 
@@ -406,23 +465,62 @@ namespace
             aggregateRows.push_back(std::move(groupRow));
         }
 
-        std::vector<ResultRow> result{};
-        result.reserve(groupAggregates.size());
+        if (preparedHaving)
+        {
+            std::erase_if(aggregateRows, [&](const Row &row)
+                          { return !evaluatePredicate(*preparedHaving, row); });
+        }
+
+        // 2. Sort the surviving groups.
+        if (!preparedOrderBy.empty())
+        {
+            std::sort(aggregateRows.begin(), aggregateRows.end(),
+                      [&](const Row &a, const Row &b)
+                      {
+                          for (const auto &term : preparedOrderBy)
+                          {
+                              const int cmp = compare(a, b, term);
+
+                              if (cmp != 0)
+                                  return cmp < 0;
+                          }
+
+                          return false;
+                      });
+        }
+
+        // 3. Project the sorted groups.
+        std::vector<ResultRow> result;
+        result.reserve(aggregateRows.size());
+
         for (const auto &aggregateRow : aggregateRows)
         {
-            if (preparedHaving &&
-                !evaluatePredicate(*preparedHaving, aggregateRow))
-            {
-                continue;
-            }
             ResultRow resultRow;
             resultRow.values.reserve(projections.size());
+
             for (const auto &projection : projections)
             {
-                resultRow.values.push_back(evaluateValue(*projection, aggregateRow));
+                resultRow.values.push_back(
+                    evaluateValue(*projection, aggregateRow));
             }
+
             result.push_back(std::move(resultRow));
         }
+        if (select.offset.has_value())
+        {
+            auto count = std::min(
+                static_cast<std::size_t>(*select.offset),
+                result.size());
+
+            result.erase(result.begin(), result.begin() + count);
+        }
+
+        if (select.limit &&
+            std::cmp_less(*select.limit, result.size()))
+        {
+            result.resize(static_cast<std::size_t>(*select.limit));
+        }
+
         return result;
     }
 }
@@ -533,7 +631,7 @@ QueryResult SelectExecutor::execute(
     {
         throw QueryException(QueryErrorCode::Validation, "Aggregate functions are not supported in WHERE");
     }
-    const auto [rows, columnCount] = executeTableRef(*select.from, storageEngine);
+    auto [rows, columnCount] = executeTableRef(*select.from, storageEngine);
 
     QueryResult result{
         .columns = {},
@@ -558,12 +656,42 @@ QueryResult SelectExecutor::execute(
         return result;
     }
 
+    if (select.where)
+        std::erase_if(rows, [&](const Row &row)
+                      { return !evaluatePredicate(*select.where, row); });
+
+    if (!select.orderBy.empty())
+    {
+        std::sort(rows.begin(), rows.end(), [&](const auto &a, const auto &b)
+                  {
+                    for (const auto &term : select.orderBy)
+                    {
+                        const int cmp = compare(a, b, *term);
+
+                        if (cmp != 0)
+                            return cmp < 0;
+                    }
+
+                return false; });
+    }
+
+    if (select.offset.has_value())
+    {
+        auto count = std::min(
+            static_cast<std::size_t>(*select.offset),
+            rows.size());
+
+        rows.erase(rows.begin(), rows.begin() + count);
+    }
+
+    if (select.limit &&
+        std::cmp_less(*select.limit, rows.size()))
+    {
+        rows.resize(static_cast<std::size_t>(*select.limit));
+    }
+
     for (const auto &row : rows)
     {
-        if (select.where && !evaluatePredicate(*select.where, row))
-        {
-            continue;
-        }
 
         ResultRow resultRow;
         resultRow.values.reserve(select.projections.size());
