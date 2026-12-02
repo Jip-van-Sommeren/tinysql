@@ -113,9 +113,12 @@ namespace
             HeaderPage header;
             header.tableName = "events";
             header.columns = {
-                Column{"id", DataType::Int, false, 0, FixedColumnStorage{0, 4}},
-                Column{"happened", DataType::Date, true, 1, FixedColumnStorage{4, 4}},
-                Column{"label", DataType::Text, true, 2, VarColumnStorage{0}}};
+                Column{"id", DataType::Int, std::nullopt, std::nullopt, std::nullopt,
+                       false, 0, FixedColumnStorage{0, 4}},
+                Column{"happened", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
+                       true, 1, FixedColumnStorage{4, 4}},
+                Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
+                       true, 2, VarColumnStorage{0}}};
             return header;
         }
     };
@@ -134,11 +137,16 @@ namespace
             HeaderPage header;
             header.tableName = "events";
             header.columns = {
-                Column{"id", DataType::Int, false, 0, FixedColumnStorage{0, 4}},
-                Column{"happened", DataType::Date, true, 1, FixedColumnStorage{4, 4}},
-                Column{"occurred", DataType::DateTimeOffset, true, 2, FixedColumnStorage{8, 12}},
-                Column{"other", DataType::DateTimeOffset, true, 3, FixedColumnStorage{20, 12}},
-                Column{"label", DataType::Text, true, 4, VarColumnStorage{0}}};
+                Column{"id", DataType::Int, std::nullopt, std::nullopt, std::nullopt,
+                       false, 0, FixedColumnStorage{0, 4}},
+                Column{"happened", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
+                       true, 1, FixedColumnStorage{4, 4}},
+                Column{"occurred", DataType::DateTimeOffset, std::nullopt, std::nullopt, std::nullopt,
+                       true, 2, FixedColumnStorage{8, 12}},
+                Column{"other", DataType::DateTimeOffset, std::nullopt, std::nullopt, std::nullopt,
+                       true, 3, FixedColumnStorage{20, 12}},
+                Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
+                       true, 4, VarColumnStorage{0}}};
             return header;
         }
     };
@@ -265,8 +273,10 @@ namespace
     void testStorage()
     {
         const RowSchema schema{buildStoredColumns({
-            Column{"d", DataType::Date, true, 0, FixedColumnStorage{}},
-            Column{"label", DataType::Text, true, 1, VarColumnStorage{}}})};
+            Column{"d", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
+                   true, 0, FixedColumnStorage{}},
+            Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
+                   true, 1, VarColumnStorage{}}})};
         require(std::get<FixedColumnStorage>(schema.columns[0].storage).size == 4, "DATE is not stored in four bytes");
         for (const Value &date : {Value{DateValue{-719162}}, Value{DateValue{-1}}, Value{DateValue{0}},
                                  Value{DateValue{2932896}}, Value{std::monostate{}}})
@@ -638,9 +648,12 @@ namespace
     void testOffsetStorage()
     {
         const RowSchema schema{buildStoredColumns({
-            Column{"occurred", DataType::DateTimeOffset, true, 0, FixedColumnStorage{}},
-            Column{"day", DataType::Date, true, 1, FixedColumnStorage{}},
-            Column{"label", DataType::Text, true, 2, VarColumnStorage{}}})};
+            Column{"occurred", DataType::DateTimeOffset, std::nullopt, std::nullopt, std::nullopt,
+                   true, 0, FixedColumnStorage{}},
+            Column{"day", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
+                   true, 1, FixedColumnStorage{}},
+            Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
+                   true, 2, VarColumnStorage{}}})};
         require(std::get<FixedColumnStorage>(schema.columns[0].storage).size == 12,
                 "DATETIMEOFFSET needs eight bytes for milliseconds and four for offset minutes");
         require(std::get<FixedColumnStorage>(schema.columns[1].storage).offset == 12,

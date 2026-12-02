@@ -98,8 +98,9 @@ namespace
 
     struct AggregateState
     {
-        std::unique_ptr<BoundExpr> expression;
+        std::unique_ptr<BoundFunctionCall> function;
         Value value;
+        std::int64_t count{0};
     };
     bool sameBoundExpr(const BoundExpr &a, const BoundExpr &b)
     {
@@ -201,21 +202,18 @@ namespace
         {
         case BoundExprKind::FunctionCall:
         {
-            auto &function = static_cast<BoundFunctionCall &>(*expr);
-            if (function.category == FunctionCategory::Aggregate)
+            auto function = std::unique_ptr<BoundFunctionCall>(
+                static_cast<BoundFunctionCall *>(expr.release()));
+            if (function->category == FunctionCategory::Aggregate)
             {
-                if (function.id != FunctionId::Count &&
-                    function.id != FunctionId::Sum)
-                {
-                    throw std::runtime_error("Aggregate function is not supported yet");
-                }
-                if (function.starArgument
-                        ? function.id != FunctionId::Count || !function.arguments.empty()
-                        : function.arguments.size() != 1)
+
+                if (function->starArgument
+                        ? function->id != FunctionId::Count || !function->arguments.empty()
+                        : function->arguments.size() != 1)
                 {
                     throw std::runtime_error("Invalid aggregate arguments");
                 }
-                for (const auto &argument : function.arguments)
+                for (const auto &argument : function->arguments)
                 {
                     if (containsAggregate(*argument))
                     {
@@ -223,20 +221,21 @@ namespace
                     }
                 }
 
-                const DataType resultType = function.type();
+                const DataType resultType = function->type();
                 const auto index = static_cast<std::uint32_t>(groupKeys.size() + aggregates.size());
-                Value initial = function.id == FunctionId::Count
+                Value initial = function->id == FunctionId::Count
                                     ? Value{std::int64_t{0}}
                                     : Value{std::monostate{}};
-                aggregates.push_back({std::move(expr), std::move(initial)});
+                aggregates.push_back({std::move(function), std::move(initial)});
                 expr = std::make_unique<BoundColumnExpr>(index, resultType);
                 return;
             }
 
-            for (auto &argument : function.arguments)
+            for (auto &argument : function->arguments)
             {
                 prepareAggregateProjection(argument, aggregates, groupKeys);
             }
+            expr = std::move(function);
             return;
         }
 
@@ -267,6 +266,78 @@ namespace
         }
 
         throw std::runtime_error("Unknown bound expression kind");
+    }
+
+    std::int64_t valueToInt64(const Value &value)
+    {
+        if (const auto *integer = std::get_if<std::int64_t>(&value))
+        {
+            return *integer;
+        }
+        if (const auto *integer = std::get_if<std::int32_t>(&value))
+        {
+            return *integer;
+        }
+        if (const auto *integer = std::get_if<std::int16_t>(&value))
+        {
+            return *integer;
+        }
+        throw QueryException(QueryErrorCode::Validation, "Expected an integer value");
+    }
+
+    std::float64_t valueToFloat64(const Value &value)
+    {
+        if (const auto *floating = std::get_if<std::float32_t>(&value))
+        {
+            return static_cast<std::float64_t>(*floating);
+        }
+        if (const auto *floating = std::get_if<std::float64_t>(&value))
+        {
+            return *floating;
+        }
+        if (const auto *decimal = std::get_if<DecimalValue>(&value))
+        {
+            return decimalToFloat64(*decimal);
+        }
+        return static_cast<std::float64_t>(valueToInt64(value));
+    }
+
+    Value divideValues(const Value &left, const Value &right, DataType resultType)
+    {
+        if (resultType == DataType::Decimal)
+        {
+            return divideDecimals(std::get<DecimalValue>(left), decimalFromInt64(std::get<std::int64_t>(right)));
+        }
+        const std::float64_t lhs = valueToFloat64(left);
+        const std::float64_t rhs = valueToFloat64(right);
+        std::float64_t result;
+
+        if (rhs == 0)
+        {
+            throw QueryException(QueryErrorCode::Numeric, "Division by zero in constant expression");
+        }
+        result = lhs / rhs;
+        return Value{result};
+    }
+
+    Value finalizeAggregate(const AggregateState &aggregate)
+    {
+
+        if (aggregate.function->id != FunctionId::Avg)
+        {
+            return aggregate.value;
+        }
+
+        if (aggregate.count == 0)
+        {
+            return std::monostate{};
+        }
+
+        // Use your numeric division logic with the bound result type.
+        return divideValues(
+            aggregate.value,
+            Value{aggregate.count},
+            aggregate.function->type());
     }
 
     std::int64_t checkedAggregateAdd(std::int64_t left, std::int64_t right)
@@ -317,18 +388,54 @@ namespace
 
     void accumulateAggregate(AggregateState &aggregate, const Row &row)
     {
-        const auto &function =
-            static_cast<const BoundFunctionCall &>(*aggregate.expression);
-        if (!function.starArgument)
+
+        if (!aggregate.function->starArgument)
         {
-            Value value = evaluateValue(*function.arguments[0], row);
+            Value value = evaluateValue(*aggregate.function->arguments[0], row);
             if (std::holds_alternative<std::monostate>(value))
             {
                 return;
             }
-            if (function.id == FunctionId::Sum)
+            if (aggregate.function->id == FunctionId::Sum)
             {
                 aggregate.value = addToSum(aggregate.value, value);
+                return;
+            }
+            if (aggregate.function->id == FunctionId::Max)
+            {
+                if (std::holds_alternative<std::monostate>(value))
+                {
+                    return;
+                }
+                if (compareValue(value, aggregate.value) > 0)
+                {
+                    aggregate.value = std::move(value);
+                }
+                return;
+            }
+            if (aggregate.function->id == FunctionId::Min)
+            {
+                if (std::holds_alternative<std::monostate>(value))
+                {
+                    return;
+                }
+                if (std::holds_alternative<std::monostate>(aggregate.value) ||
+                    compareValue(value, aggregate.value) < 0)
+                {
+                    aggregate.value = std::move(value);
+                }
+                return;
+            }
+            if (aggregate.function->id == FunctionId::Avg)
+            {
+                if (std::holds_alternative<std::monostate>(value))
+                {
+                    return;
+                }
+
+                aggregate.value = addToSum(aggregate.value, value);
+                ++aggregate.count;
+
                 return;
             }
         }
@@ -406,7 +513,9 @@ namespace
 
                 for (const auto &aggregate : aggregates)
                 {
-                    states.push_back({aggregate.expression->clone(),
+                    states.push_back({std::unique_ptr<BoundFunctionCall>(
+                                          static_cast<BoundFunctionCall *>(
+                                              aggregate.function->clone().release())),
                                       aggregate.value});
                 }
             }
@@ -423,7 +532,7 @@ namespace
             aggregateRow.values.reserve(aggregates.size());
             for (AggregateState &aggregate : aggregates)
             {
-                aggregateRow.values.push_back(std::move(aggregate.value));
+                aggregateRow.values.push_back(std::move(finalizeAggregate(aggregate)));
             }
             // aggregateRows.push_back(std::move(aggregateRow));
             if (preparedHaving &&
@@ -460,7 +569,7 @@ namespace
             groupRow.values.reserve(groupRow.values.size() + groupAggregates.size());
             for (AggregateState &aggregate : groupAggregates)
             {
-                groupRow.values.push_back(std::move(aggregate.value));
+                groupRow.values.push_back(std::move(finalizeAggregate(aggregate)));
             }
             aggregateRows.push_back(std::move(groupRow));
         }

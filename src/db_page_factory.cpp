@@ -207,7 +207,7 @@ std::vector<Column> buildStoredColumns(const std::vector<Column> &columns)
             ++variableIndex;
             break;
 
-        case DataType::Null:
+         case DataType::Null:
             column.storage = FixedColumnStorage{
                 .offset = fixedOffset,
                 .size = 0};

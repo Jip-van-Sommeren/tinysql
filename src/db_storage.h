@@ -23,7 +23,7 @@ struct FixedColumnStorage
 
 struct VarColumnStorage
 {
-    uint32_t varIndex;
+    std::uint32_t varIndex;
 };
 
 enum class ColumnStorageKind : std::uint8_t
@@ -38,8 +38,11 @@ struct Column
 {
     std::string name;
     DataType type;
+    std::optional<std::uint32_t> maxLength;
+    std::optional<std::uint8_t> precision;
+    std::optional<std::uint8_t> scale;
     bool nullable;
-    uint32_t columnIndex;
+    std::uint32_t columnIndex;
     // Constraint constraint;
     ColumnStorage storage;
 };
@@ -195,6 +198,7 @@ struct Slot
         return (flags & toMask(flag)) != 0;
     }
 };
+
 struct RowEntry
 {
     uint16_t slotIndex;

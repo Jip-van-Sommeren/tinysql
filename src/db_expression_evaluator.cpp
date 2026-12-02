@@ -13,6 +13,8 @@
 #include <vector>
 #include <chrono>
 
+#include <cctype>
+
 namespace
 {
 
@@ -451,6 +453,14 @@ namespace
         {
             return std::monostate{};
         }
+        if (const auto *integer = std::get_if<std::int16_t>(&value))
+        {
+            if (*integer == std::numeric_limits<std::int16_t>::min())
+            {
+                throw QueryNumericOverflow("ABS result is out of range");
+            }
+            return static_cast<std::int16_t>(std::abs(*integer));
+        }
         if (const auto *integer = std::get_if<std::int32_t>(&value))
         {
             if (*integer == std::numeric_limits<std::int32_t>::min())
@@ -481,7 +491,157 @@ namespace
         }
         throw std::runtime_error("ABS requires a numeric argument");
     }
+    std::string str_tolower(std::string s)
+    {
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char c)
+                       { return std::tolower(c); } // correct
+        );
+        return s;
+    }
 
+    std::string str_toupper(std::string s)
+    {
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char c)
+                       { return std::toupper(c); } // correct
+        );
+        return s;
+    }
+
+    Value evaluateUpper(const Value &value)
+    {
+        if (std::holds_alternative<std::monostate>(value))
+        {
+            return std::monostate{};
+        }
+        if (const auto *stringValue = std::get_if<std::string>(&value))
+        {
+
+            return Value{str_toupper(*stringValue)};
+        }
+        throw std::logic_error("This is checked in validation, cannot be anything else");
+    }
+
+    Value evaluateLower(const Value &value)
+    {
+        if (std::holds_alternative<std::monostate>(value))
+        {
+            return std::monostate{};
+        }
+        if (const auto *stringValue = std::get_if<std::string>(&value))
+        {
+            return Value{str_tolower(*stringValue)};
+        }
+        throw std::logic_error("This is checked in validation, cannot be anything else");
+    }
+
+    template <std::floating_point T>
+    T roundToScale(T value, std::int32_t scale = 0)
+    {
+        const double factor = std::pow(10.0, scale);
+
+        return static_cast<T>(
+            std::round(static_cast<double>(value) * factor) / factor);
+    }
+
+    Value evaluateRound(const std::vector<Value> &values)
+    {
+        if (std::holds_alternative<std::monostate>(values[0]))
+        {
+            return values[0];
+        }
+        if (std::holds_alternative<std::int16_t>(values[0]))
+        {
+
+            return values[0];
+        }
+        if (std::holds_alternative<std::int32_t>(values[0]))
+        {
+
+            return values[0];
+        }
+        if (std::holds_alternative<std::int64_t>(values[0]))
+        {
+            return values[0];
+        }
+        if (const auto *floating = std::get_if<std::float32_t>(&values[0]))
+        {
+            if (values.size() == 2)
+            {
+                if (const auto *scale = std::get_if<std::int64_t>(&values[1]))
+                {
+                    if (*scale > std::numeric_limits<std::int32_t>::max())
+                        throw QueryException(QueryErrorCode::Validation, "scale too big");
+                    return roundToScale<std::float32_t>(*floating, static_cast<std::int32_t>(*scale));
+                }
+                if (const auto *scale = std::get_if<std::int16_t>(&values[1]))
+                {
+                    return roundToScale<std::float32_t>(*floating, static_cast<std::int32_t>(*scale));
+                }
+
+                if (const auto *scale = std::get_if<std::int32_t>(&values[1]))
+                    return roundToScale<std::float32_t>(*floating, *scale);
+                if (std::holds_alternative<std::monostate>(values[1]))
+                    return std::monostate{};
+                throw QueryException(QueryErrorCode::Syntax, "Round arg 1 must be numeric, arg 2 must be integer or null type");
+            }
+            return roundToScale<std::float32_t>(*floating);
+        }
+        if (const auto *floating = std::get_if<std::float64_t>(&values[0]))
+        {
+            if (values.size() == 2)
+            {
+                if (const auto *scale = std::get_if<std::int64_t>(&values[1]))
+                {
+                    if (*scale > std::numeric_limits<std::int32_t>::max())
+                        throw QueryException(QueryErrorCode::Validation, "scale too big");
+                    return roundToScale<std::float64_t>(*floating, static_cast<std::int32_t>(*scale));
+                }
+                if (const auto *scale = std::get_if<std::int32_t>(&values[1]))
+                    return roundToScale<std::float64_t>(*floating, *scale);
+
+                if (const auto *scale = std::get_if<std::int16_t>(&values[1]))
+                {
+                    return roundToScale<std::float64_t>(*floating, static_cast<std::int32_t>(*scale));
+                }
+
+                if (std::holds_alternative<std::monostate>(values[1]))
+                    return std::monostate{};
+
+                throw std::logic_error("Unreachable");
+            }
+            return roundToScale<std::float64_t>(*floating);
+        }
+        if (const auto *decimal = std::get_if<DecimalValue>(&values[0]))
+        {
+            if (values.size() == 2)
+            {
+                if (const auto *scale = std::get_if<std::int64_t>(&values[1]))
+                {
+                    if (*scale > std::numeric_limits<std::int32_t>::max())
+                        throw QueryException(QueryErrorCode::Validation, "scale too big");
+                    return decimalScale(*decimal, static_cast<std::int32_t>(*scale));
+                }
+
+                if (const auto *scale = std::get_if<std::int16_t>(&values[1]))
+                {
+
+                    return decimalScale(*decimal, static_cast<std::int32_t>(*scale));
+                }
+                if (const auto *scale = std::get_if<std::int32_t>(&values[1]))
+                    return decimalScale(*decimal, *scale);
+
+                if (std::holds_alternative<std::monostate>(values[1]))
+                    return std::monostate{};
+
+                throw std::logic_error("Unreachable");
+            }
+            return decimalScale(*decimal);
+        }
+
+        throw std::runtime_error("Round requires a numeric argument");
+    }
     Value evaluateScalarFunction(
         const BoundFunctionCall &function,
         const std::vector<Value> &arguments)
@@ -489,12 +649,19 @@ namespace
         switch (function.id)
         {
         case FunctionId::Abs:
-            if (arguments.size() != 1)
-            {
-                throw std::runtime_error(
-                    "ABS requires exactly one argument");
-            }
+
             return evaluateAbs(arguments[0]);
+        case FunctionId::Lower:
+
+            return evaluateLower(arguments[0]);
+
+        case FunctionId::Upper:
+
+            return evaluateUpper(arguments[0]);
+
+        case FunctionId::Round:
+
+            return evaluateRound(arguments);
 
         default:
             throw std::runtime_error("Scalar function is not supported yet");

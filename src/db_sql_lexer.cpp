@@ -4,6 +4,8 @@
 #include <cctype>
 #include <stdexcept>
 #include <utility>
+#include <array>
+#include <algorithm>
 
 Lexer::Lexer(std::string input)
     : input(std::move(input)), pos(0) {}
@@ -182,81 +184,86 @@ Token Lexer::readOperator()
 
 bool Lexer::isOperatorStart(char c) const
 {
-    return c == '=' || c == '>' || c == '<' || c == '!' ||
-           c == '+' || c == '-' || c == '*' || c == '/';
+    static constexpr std::array<char, 8> operatorArray{'=', '>', '<', '!',
+                                                       '+', '-', '*', '/'};
+    return std::ranges::contains(operatorArray, c);
 }
 
 bool Lexer::isKeyword(const std::string &word) const
 {
-    return isDataTypeKeyword(word) ||
-           word == "SELECT" ||
-           word == "AS" ||
-           word == "FROM" ||
-           word == "WHERE" ||
-           word == "INSERT" ||
-           word == "INTO" ||
-           word == "VALUES" ||
-           word == "UPDATE" ||
-           word == "SET" ||
-           word == "DELETE" ||
-           word == "GROUP" ||
-           word == "INDEX" ||
-           word == "BY" ||
-           word == "ORDER" ||
-           word == "ASC" ||
-           word == "DESC" ||
-           word == "NULLS" ||
-           word == "LAST" ||
-           word == "FIRST" ||
-           word == "LIMIT" ||
-           word == "OFFSET" ||
-           word == "HAVING" ||
-           word == "CREATE" ||
-           word == "TABLE" ||
-           word == "CONSTRAINT" ||
-           word == "PRIMARY" ||
-           word == "KEY" ||
-           word == "FOREIGN" ||
-           word == "REFERENCES" ||
-           word == "UNIQUE" ||
-           word == "DEFAULT" ||
-           word == "CHECK" ||
-           word == "NULL" ||
-           word == "AND" ||
-           word == "IS" ||
-           word == "NOT" ||
-           word == "ON" ||
-           word == "INNER" ||
-           word == "OUTER" ||
-           word == "CROSS" ||
-           word == "LEFT" ||
-           word == "RIGHT" ||
-           word == "FULL" ||
-           word == "JOIN" ||
-           word == "TRUE" ||
-           word == "FALSE" ||
-           word == "DROP" ||
-           word == "CASCADE" ||
-           word == "TRUNCATE" ||
-           word == "ADD" ||
-           word == "COLUMN" ||
-           word == "ALTER" ||
-           word == "RENAME" ||
-           word == "TO" ||
-           word == "OR";
+    static constexpr std::array<std::string_view, 55> keyWordArray{"SELECT",
+                                                                   "AS",
+                                                                   "FROM",
+                                                                   "WHERE",
+                                                                   "INSERT",
+                                                                   "INTO",
+                                                                   "VALUES",
+                                                                   "UPDATE",
+                                                                   "SET",
+                                                                   "DELETE",
+                                                                   "GROUP",
+                                                                   "INDEX",
+                                                                   "BY",
+                                                                   "ORDER",
+                                                                   "ASC",
+                                                                   "DESC",
+                                                                   "NULLS",
+                                                                   "LAST",
+                                                                   "FIRST",
+                                                                   "LIMIT",
+                                                                   "OFFSET",
+                                                                   "HAVING",
+                                                                   "CREATE",
+                                                                   "TABLE",
+                                                                   "CONSTRAINT",
+                                                                   "PRIMARY",
+                                                                   "KEY",
+                                                                   "FOREIGN",
+                                                                   "REFERENCES",
+                                                                   "UNIQUE",
+                                                                   "DEFAULT",
+                                                                   "CHECK",
+                                                                   "NULL",
+                                                                   "AND",
+                                                                   "IS",
+                                                                   "NOT",
+                                                                   "ON",
+                                                                   "INNER",
+                                                                   "OUTER",
+                                                                   "CROSS",
+                                                                   "LEFT",
+                                                                   "RIGHT",
+                                                                   "FULL",
+                                                                   "JOIN",
+                                                                   "TRUE",
+                                                                   "FALSE",
+                                                                   "DROP",
+                                                                   "CASCADE",
+                                                                   "TRUNCATE",
+                                                                   "ADD",
+                                                                   "COLUMN",
+                                                                   "ALTER",
+                                                                   "RENAME",
+                                                                   "TO",
+                                                                   "OR"};
+
+    return isDataTypeKeyword(word) || std::ranges::contains(keyWordArray, word);
 }
 
 bool Lexer::isDataTypeKeyword(const std::string &word) const
 {
-    return word == "INT" ||
-           word == "VARCHAR" ||
-           word == "TEXT" ||
-           word == "DATE" ||
-           word == "DOUBLE" ||
-           word == "DECIMAL" ||
-           word == "NUMERIC" ||
-           word == "BIGINT" ||
-           word == "BOOLEAN" ||
-           word == "DATETIME" ||
-           word == "DATETIMEOFFSET";
+    static constexpr std::array<std::string_view, 13> dataTypeKeyWordArray{"INT",
+                                                                           "SMALLINT",
+                                                                           "VARCHAR",
+                                                                           "TEXT",
+                                                                           "DATE",
+                                                                           "DOUBLE",
+                                                                           "FLOAT",
+                                                                           "DECIMAL",
+                                                                           "NUMERIC",
+                                                                           "BIGINT",
+                                                                           "BOOLEAN",
+                                                                           "DATETIME",
+                                                                           "DATETIMEOFFSET"};
+    return std::ranges::contains(dataTypeKeyWordArray, word);
 }

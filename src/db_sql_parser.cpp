@@ -11,6 +11,45 @@
 
 namespace
 {
+    std::string_view dataTypeToString(DataType type)
+    {
+        switch (type)
+        {
+        case DataType::Text:
+            return "TEXT";
+
+        case DataType::SmallInt:
+            return "SmallInt";
+
+        case DataType::Int:
+            return "INT";
+
+        case DataType::BigInt:
+            return "BIGINT";
+
+        case DataType::Float:
+            return "FLOAT";
+
+        case DataType::Double:
+            return "DOUBLE";
+
+        case DataType::Decimal:
+            return "DECIMAL";
+
+        case DataType::Date:
+            return "DATE";
+
+        case DataType::DateTimeOffset:
+            return "DATETIME";
+        case DataType::Boolean:
+            return "BOOLEAN";
+        case DataType::Null:
+            return "NULL";
+        }
+
+        return "UNKNOWN";
+    }
+
     DataType dataTypeDefFromKeyword(const std::string &keyword)
     {
         if (keyword == "INT")
@@ -18,7 +57,12 @@ namespace
             return DataType::Int;
         }
 
-        if (keyword == "VARCHAR" || keyword == "TEXT")
+        if (keyword == "SMALLINT")
+        {
+            return DataType::SmallInt;
+        }
+
+        if (keyword == "TEXT" || keyword == "VARCHAR")
         {
             return DataType::Text;
         }
@@ -41,6 +85,11 @@ namespace
         if (keyword == "DOUBLE")
         {
             return DataType::Double;
+        }
+
+        if (keyword == "FLOAT")
+        {
+            return DataType::Float;
         }
 
         if (keyword == "DECIMAL" || keyword == "NUMERIC")
@@ -677,14 +726,18 @@ std::unique_ptr<DataTypeExpr> Parser::parseDataType()
     std::vector<std::unique_ptr<Expr>> typeArguments;
     if (match(TokenType::LeftParen))
     {
-        typeArguments.push_back(parseExpression());
+        typeArguments.push_back(parseBigIntLiteral());
 
         while (match(TokenType::Comma))
         {
-            typeArguments.push_back(parseExpression());
+            typeArguments.push_back(parseBigIntLiteral());
         }
 
         expect(TokenType::RightParen);
+        if ((type == DataType::Text) && typeArguments.size() > 1)
+            throw QueryException(QueryErrorCode::Syntax, std::format("Expected 1 argument(s) for {} got: {}", dataTypeToString(type), typeArguments.size()));
+        if ((type == DataType::Decimal) && typeArguments.size() > 2)
+            throw QueryException(QueryErrorCode::Syntax, std::format("Expected 2 argument(s) for {} got: {}", dataTypeToString(type), typeArguments.size()));
     }
 
     return std::make_unique<DataTypeExpr>(

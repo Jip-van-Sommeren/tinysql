@@ -32,3 +32,7 @@ DecimalValue multiplyDecimals(
 DecimalValue divideDecimals(
     const DecimalValue &left,
     const DecimalValue &right);
+
+DecimalValue decimalScale(
+    const DecimalValue &value,
+    const std::int32_t scale = 0);

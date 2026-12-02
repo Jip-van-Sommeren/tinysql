@@ -102,6 +102,7 @@ std::ostream &operator<<(std::ostream &stream, const DecimalValue &value);
 
 using Value = std::variant<
     std::monostate,
+    std::int16_t,
     std::int32_t,
     std::int64_t,
     std::float32_t,
@@ -113,7 +114,7 @@ using Value = std::variant<
     bool>;
 
 using NumberValue =
-    std::variant<std::int32_t, std::int64_t, std::float32_t, std::float64_t, DecimalLiteral>;
+    std::variant<std::int32_t, std::int64_t, std::int16_t, std::float32_t, std::float64_t, DecimalLiteral>;
 
 enum class DataType : std::uint8_t
 {
@@ -126,7 +127,8 @@ enum class DataType : std::uint8_t
     BigInt = 6,
     Boolean = 7,
     Date = 8,
-    DateTimeOffset = 9
+    DateTimeOffset = 9,
+    SmallInt = 10,
 };
 
 enum class BinaryOperator : std::uint8_t

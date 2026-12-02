@@ -152,6 +152,14 @@ if(BUILD_TESTING)
     target_link_libraries(db_select_executor_test PRIVATE db_core)
     add_test(NAME db_select_executor_test COMMAND db_select_executor_test)
 
+    add_executable(db_function_test tests/db_function_test.cpp)
+    db_configure_target(db_function_test PRIVATE)
+    target_link_libraries(db_function_test PRIVATE db_core)
+    foreach(function_group text numeric aggregate validation)
+        add_test(NAME db_function_${function_group}_test
+            COMMAND db_function_test ${function_group})
+    endforeach()
+
     add_executable(db_group_by_having_test tests/db_group_by_having_test.cpp)
     db_configure_target(db_group_by_having_test PRIVATE)
     target_link_libraries(db_group_by_having_test PRIVATE db_core)

@@ -160,6 +160,15 @@ namespace
         if (iequals(name, "ABS"))
             return FunctionId::Abs;
 
+        if (iequals(name, "UPPER"))
+            return FunctionId::Upper;
+
+        if (iequals(name, "LOWER"))
+            return FunctionId::Lower;
+
+        if (iequals(name, "ROUND"))
+            return FunctionId::Round;
+
         return std::nullopt;
     }
 
@@ -201,56 +210,43 @@ namespace
         throw QueryException(QueryErrorCode::Validation, "Unsupported column reference");
     }
 
-    bool isNumericType(DataType type)
+    constexpr bool isIntegerType(DataType type)
     {
-        switch (type)
-        {
-        case DataType::Int:
-        case DataType::Double:
-        case DataType::Float:
-        case DataType::Decimal:
-        case DataType::BigInt:
-            return true;
+        return type == DataType::SmallInt ||
+               type == DataType::Int ||
+               type == DataType::BigInt;
+    }
 
-        default:
-            return false;
-        }
+    constexpr bool isFloatType(DataType type)
+    {
+        return type == DataType::Float ||
+               type == DataType::Double;
+    }
+
+    constexpr bool isNumericType(DataType type)
+    {
+        return isIntegerType(type) ||
+               isFloatType(type) ||
+               type == DataType::Decimal;
+    }
+
+    constexpr bool canAssign(DataType source, DataType target)
+    {
+        return source == target ||
+               source == DataType::Null ||
+               (isNumericType(source) && isNumericType(target));
     }
 
     DataType resolveNumericResultType(
-        BinaryOperator op,
         DataType leftType,
         DataType rightType)
     {
         if (!isNumericType(leftType) ||
             !isNumericType(rightType))
         {
-            throw QueryException(QueryErrorCode::Validation, "Arithmetic operands must be numeric");
-        }
-
-        if (op == BinaryOperator::Divide)
-        {
-            if (leftType == DataType::Double ||
-                rightType == DataType::Double ||
-                leftType == DataType::Float ||
-                rightType == DataType::Float)
-            {
-                return DataType::Double;
-            }
-
-            if (leftType == DataType::Decimal ||
-                rightType == DataType::Decimal)
-            {
-                return DataType::Decimal;
-            }
-
-            if (leftType == DataType::BigInt ||
-                rightType == DataType::BigInt)
-            {
-                return DataType::BigInt;
-            }
-
-            return DataType::Int;
+            throw QueryException(
+                QueryErrorCode::Validation,
+                "Arithmetic operands must be numeric");
         }
 
         if (leftType == DataType::Double ||
@@ -259,16 +255,22 @@ namespace
             return DataType::Double;
         }
 
+        if (leftType == DataType::Float ||
+            rightType == DataType::Float)
+        {
+            if (leftType == DataType::Decimal ||
+                rightType == DataType::Decimal)
+            {
+                return DataType::Double;
+            }
+
+            return DataType::Float;
+        }
+
         if (leftType == DataType::Decimal ||
             rightType == DataType::Decimal)
         {
             return DataType::Decimal;
-        }
-
-        if (leftType == DataType::Float ||
-            rightType == DataType::Float)
-        {
-            return DataType::Float;
         }
 
         if (leftType == DataType::BigInt ||
@@ -277,41 +279,13 @@ namespace
             return DataType::BigInt;
         }
 
-        return DataType::Int;
-    }
-
-    bool canAssign(DataType source, DataType target)
-    {
-        if (source == target)
+        if (leftType == DataType::Int ||
+            rightType == DataType::Int)
         {
-            return true;
+            return DataType::Int;
         }
 
-        if (source == DataType::Null)
-        {
-            return true; // NULL can be assigned to any type
-        }
-
-        if (source == DataType::Int &&
-            (target == DataType::BigInt ||
-             target == DataType::Decimal ||
-             target == DataType::Double))
-        {
-            return true;
-        }
-
-        if (source == DataType::BigInt &&
-            (target == DataType::Decimal || target == DataType::Double))
-        {
-            return true;
-        }
-
-        if (source == DataType::Decimal && target == DataType::Double)
-        {
-            return true;
-        }
-
-        return false;
+        return DataType::SmallInt;
     }
 
     DataType resolveBinaryResultType(
@@ -344,9 +318,9 @@ namespace
         case BinaryOperator::Subtract:
         case BinaryOperator::Multiply:
         case BinaryOperator::Divide:
-            return resolveNumericResultType(op,
-                                            leftType,
-                                            rightType);
+            return resolveNumericResultType(
+                leftType,
+                rightType);
         }
 
         throw std::runtime_error(
@@ -747,6 +721,10 @@ namespace
             [](const auto &value)
             {
                 using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, std::int16_t>)
+                {
+                    return DataType::SmallInt;
+                }
                 if constexpr (std::is_same_v<T, std::int32_t>)
                 {
                     return DataType::Int;
@@ -796,6 +774,10 @@ namespace
             return *integer;
         }
         if (const auto *integer = std::get_if<std::int32_t>(&value))
+        {
+            return *integer;
+        }
+        if (const auto *integer = std::get_if<std::int16_t>(&value))
         {
             return *integer;
         }
@@ -1226,38 +1208,14 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
 
     if (statement.limit)
     {
-        const auto limitExpr = bindExpr(*statement.limit, false);
 
-        if (limitExpr->kind() != BoundExprKind::Literal ||
-            limitExpr->type() != DataType::BigInt)
-        {
-            throw QueryException(
-                QueryErrorCode::Validation,
-                "Expected a BIGINT literal in LIMIT");
-        }
-
-        const auto &literal =
-            static_cast<const BoundLiteralExpr &>(*limitExpr);
-
-        limit = std::get<std::int64_t>(literal.value);
+        limit = getLiteralValue(*statement.limit);
     }
     std::optional<std::int64_t> offset{};
     if (statement.offset)
     {
-        const auto offsetExpr = bindExpr(*statement.offset, false);
 
-        if (offsetExpr->kind() != BoundExprKind::Literal ||
-            offsetExpr->type() != DataType::BigInt)
-        {
-            throw QueryException(
-                QueryErrorCode::Validation,
-                "Expected a BIGINT literal in LIMIT");
-        }
-
-        const auto &literal =
-            static_cast<const BoundLiteralExpr &>(*offsetExpr);
-
-        offset = std::get<std::int64_t>(literal.value);
+        offset = getLiteralValue(*statement.offset);
     }
 
     return BoundSelect{
@@ -1274,6 +1232,24 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
     };
 }
 
+std::int64_t QueryValidator::getLiteralValue(const Expr &expr)
+{
+    const auto argExpr = bindExpr(expr);
+
+    if (argExpr->kind() != BoundExprKind::Literal ||
+        argExpr->type() != DataType::BigInt)
+    {
+        throw QueryException(
+            QueryErrorCode::Validation,
+            "Expected a BIGINT literal in typeArgument");
+    }
+
+    const auto &literal =
+        static_cast<const BoundLiteralExpr &>(*argExpr);
+
+    return std::get<std::int64_t>(literal.value);
+}
+
 Column QueryValidator::bindColumnDefinition(
     const ColumnDefExpr &colDef,
     std::uint32_t columnIndex)
@@ -1281,8 +1257,55 @@ Column QueryValidator::bindColumnDefinition(
     Column column;
     column.name = colDef.columnName;
     column.type = colDef.dataType->type;
+
     column.nullable = true; // Default to nullable unless a NOT NULL constraint is found
     column.columnIndex = columnIndex;
+    if (colDef.dataType->type == DataType::Decimal && !colDef.dataType->typeArguments.empty())
+    {
+        auto precision = getLiteralValue(*colDef.dataType->typeArguments.at(0));
+        if (precision < 0)
+            throw QueryException(
+                QueryErrorCode::Validation,
+                "Max size argument must be positive");
+
+        if (precision > std::numeric_limits<std::uint8_t>::max())
+        {
+            throw QueryException(
+                QueryErrorCode::Validation,
+                std::format("Max size argument cannot be greater than: {}, got: {}", std::numeric_limits<std::uint8_t>::max(), precision));
+        }
+        column.precision = static_cast<std::uint8_t>(precision);
+        if (colDef.dataType->typeArguments.size() == 2)
+        {
+            auto scale = getLiteralValue(*colDef.dataType->typeArguments.at(1));
+            if (scale < 0)
+                throw QueryException(
+                    QueryErrorCode::Validation,
+                    "Max precision argument must be positive");
+            if (scale > std::numeric_limits<std::uint8_t>::max())
+                throw QueryException(
+                    QueryErrorCode::Validation,
+                    std::format("Max precision argument cannot be greater than: {}, got: {}", std::numeric_limits<std::uint8_t>::max(), scale));
+
+            column.scale = static_cast<std::uint8_t>(scale);
+        }
+    }
+    if (colDef.dataType->type == DataType::Text && !colDef.dataType->typeArguments.empty())
+    {
+        auto maxLength = getLiteralValue(*colDef.dataType->typeArguments.at(0));
+        if (maxLength < 0)
+            throw QueryException(
+                QueryErrorCode::Validation,
+                "Max size argument must be positive");
+
+        if (maxLength > std::numeric_limits<std::uint32_t>::max())
+        {
+            throw QueryException(
+                QueryErrorCode::Validation,
+                std::format("Max size argument cannot be greater than: {}, got: {}", std::numeric_limits<std::uint32_t>::max(), maxLength));
+        }
+        column.maxLength = static_cast<std::uint32_t>(maxLength);
+    }
 
     return column;
 }
@@ -1774,14 +1797,14 @@ BoundInsert QueryValidator::validateStatement(const InsertStatement &statement)
         Row row{
             .values = std::vector<Value>(columns.size(), std::monostate{})};
 
-        for (std::size_t i = 0; i < targetColumns.size(); ++i)
+        for (std::size_t i{0}; i < targetColumns.size(); ++i)
         {
             const Column &column = *targetColumns[i];
             const Expr &expr = *rowValues[i];
-            row.values[column.columnIndex] = bindLiteralValue(expr, column);
+            row.values.at(column.columnIndex) = bindLiteralValue(expr, column);
         }
 
-        for (const ColumnContext &columnContext : columns)
+        for (const auto &columnContext : columns)
         {
             const auto &column = columnContext.column;
             if (!suppliedColumns[column.columnIndex])
@@ -1859,6 +1882,18 @@ Value QueryValidator::convertForColumn(
         }
 
         return static_cast<std::int32_t>(integer);
+    }
+    case DataType::SmallInt:
+    {
+        const std::int64_t integer = valueToInt64Exact(value);
+        if (integer < std::numeric_limits<std::int16_t>::min() ||
+            integer > std::numeric_limits<std::int16_t>::max())
+        {
+            throw QueryException(QueryErrorCode::Numeric, "Integer value is out of range for column: " +
+                                                              targetColumn.name);
+        }
+
+        return static_cast<std::int16_t>(integer);
     }
     case DataType::Date:
     {
@@ -1966,30 +2001,41 @@ Value evaluateConstantBinary(
         }
     }
 
-    if (resultType == DataType::Double)
+    if (resultType == DataType::Double || resultType == DataType::Float)
     {
         const std::float64_t lhs = valueToFloat64(left);
         const std::float64_t rhs = valueToFloat64(right);
+        std::float64_t result;
         switch (op)
         {
         case BinaryOperator::Add:
-            return Value{lhs + rhs};
+            return result = lhs + rhs;
         case BinaryOperator::Subtract:
-            return Value{lhs - rhs};
+            return result = lhs - rhs;
         case BinaryOperator::Multiply:
-            return Value{lhs * rhs};
+            return result = lhs * rhs;
         case BinaryOperator::Divide:
             if (rhs == 0)
             {
                 throw QueryException(QueryErrorCode::Numeric, "Division by zero in constant expression");
             }
-            return Value{lhs / rhs};
+            return result = lhs / rhs;
         default:
             break;
         }
+        if (resultType == DataType::Float)
+        {
+            if (result < std::numeric_limits<std::float32_t>::min() ||
+                result > std::numeric_limits<std::float32_t>::max())
+            {
+                throw QueryNumericOverflow("Float expression overflow");
+            }
+            return Value{static_cast<std::float32_t>(result)};
+        }
+        return Value{result};
     }
 
-    if (resultType == DataType::Int || resultType == DataType::BigInt)
+    if (resultType == DataType::Int || resultType == DataType::BigInt || resultType == DataType::SmallInt)
     {
         const std::int64_t lhs = valueToInt64(left);
         const std::int64_t rhs = valueToInt64(right);
@@ -2030,6 +2076,15 @@ Value evaluateConstantBinary(
                 throw QueryNumericOverflow("Integer expression overflow");
             }
             return Value{static_cast<std::int32_t>(result)};
+        }
+        if (resultType == DataType::SmallInt)
+        {
+            if (result < std::numeric_limits<std::int16_t>::min() ||
+                result > std::numeric_limits<std::int16_t>::max())
+            {
+                throw QueryNumericOverflow("Small Integer expression overflow");
+            }
+            return Value{static_cast<std::int16_t>(result)};
         }
         return Value{result};
     }
@@ -2144,7 +2199,7 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
                 throw QueryException(QueryErrorCode::Validation, "SUM requires exactly one numeric argument");
             }
             resultType = boundList[0]->type();
-            if (resultType == DataType::Int)
+            if (resultType == DataType::Int || resultType == DataType::SmallInt)
             {
                 resultType = DataType::BigInt;
             }
@@ -2163,6 +2218,70 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
             resultType = boundList[0]->type();
             break;
 
+        case FunctionId::Avg:
+            if (boundList.size() != 1 ||
+                !isNumericType(boundList[0]->type()))
+            {
+                throw QueryException(QueryErrorCode::Validation, "ABS requires exactly one numeric argument");
+            }
+            resultType = boundList[0]->type();
+
+            if (isIntegerType(boundList[0]->type()))
+                resultType = DataType::Double;
+            break;
+
+        case FunctionId::Min:
+            if (boundList.size() != 1 ||
+                !isNumericType(boundList[0]->type()))
+            {
+                throw QueryException(QueryErrorCode::Validation, "ABS requires exactly one numeric argument");
+            }
+            resultType = boundList[0]->type();
+            break;
+
+        case FunctionId::Max:
+            if (boundList.size() != 1 ||
+                !isNumericType(boundList[0]->type()))
+            {
+                throw QueryException(QueryErrorCode::Validation, "ABS requires exactly one numeric argument");
+            }
+            resultType = boundList[0]->type();
+            break;
+
+        case FunctionId::Lower:
+            if (boundList.size() != 1 ||
+                boundList[0]->type() != DataType::Text)
+            {
+                throw QueryException(QueryErrorCode::Validation, "Lower requires exactly one text argument");
+            }
+            resultType = boundList[0]->type();
+            break;
+
+        case FunctionId::Upper:
+            if (boundList.size() != 1 ||
+                boundList[0]->type() != DataType::Text)
+            {
+                throw QueryException(QueryErrorCode::Validation, "Upper requires exactly one text argument");
+            }
+            resultType = boundList[0]->type();
+            break;
+
+        case FunctionId::Round:
+            if (boundList.size() == 2 && (!isNumericType(boundList[0]->type()) || !isIntegerType(boundList[1]->type()) || boundList[1]->kind() != BoundExprKind::Literal))
+            {
+                throw QueryException(QueryErrorCode::Validation, "Round requires a numeric first argument and integer second argument");
+            }
+            if (boundList.size() == 1 &&
+                !isNumericType(boundList[0]->type()))
+            {
+                throw QueryException(QueryErrorCode::Validation, "Round requires a numeric first argument");
+            }
+            if (boundList.size() > 2 || boundList.empty())
+            {
+                throw QueryException(QueryErrorCode::Validation, "Round requires at least 1 argument, at most 2 arguments");
+            }
+            resultType = boundList[0]->type();
+            break;
         default:
             throw QueryException(QueryErrorCode::Validation, "Function is not supported yet: " + functionCall->name);
         }
@@ -2299,6 +2418,22 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
                     return std::make_unique<BoundLiteralExpr>(
                         Value{-value},
                         DataType::Int);
+                }
+
+                if (resultType == DataType::SmallInt)
+                {
+                    const std::int16_t value =
+                        std::get<std::int16_t>(literal.value);
+
+                    if (value == std::numeric_limits<std::int16_t>::min())
+                    {
+                        throw QueryNumericOverflow(
+                            "Small Integer negation overflow");
+                    }
+
+                    return std::make_unique<BoundLiteralExpr>(
+                        Value{-value},
+                        DataType::SmallInt);
                 }
 
                 if (resultType == DataType::BigInt)

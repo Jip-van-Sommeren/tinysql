@@ -231,6 +231,11 @@ namespace
              {{10, int64_t{30}}, {20, int64_t{10}}, {30, null}}},
             {"SELECT department FROM items GROUP BY department ORDER BY SUM(value) DESC NULLS LAST, department;",
              {{10}, {20}, {30}}},
+            {"SELECT ABS(ABS(SUM(value))) FROM items;", {{int64_t{40}}}},
+            {"SELECT department FROM items GROUP BY department HAVING ABS(SUM(value)) >= 20 "
+             "ORDER BY department;", {{10}}},
+            {"SELECT department FROM items GROUP BY department "
+             "ORDER BY ABS(SUM(value) - 20) NULLS LAST, department DESC;", {{20}, {10}, {30}}},
             {"SELECT department, COUNT(*) FROM items GROUP BY department HAVING COUNT(*) > 1 "
              "ORDER BY department DESC LIMIT 1 OFFSET 1;", {{10, int64_t{2}}}},
             {"SELECT department FROM items GROUP BY department HAVING department <> 20 "

@@ -303,6 +303,79 @@ std::float64_t decimalToFloat64(const DecimalValue &value)
     return result;
 }
 
+DecimalValue decimalScale(
+    const DecimalValue &value,
+    const std::int32_t scale)
+{
+    const auto difference =
+        static_cast<std::int64_t>(value.scale) - scale;
+
+    std::int64_t coefficient = value.coefficient;
+
+    if (difference < 0)
+    {
+        // Increase the scale without changing the numeric value.
+        for (std::int64_t i = 0; i < -difference && coefficient != 0; ++i)
+        {
+            if (coefficient > std::numeric_limits<std::int64_t>::max() / 10 ||
+                coefficient < std::numeric_limits<std::int64_t>::min() / 10)
+            {
+                throw QueryNumericOverflow("Decimal scale overflow");
+            }
+
+            coefficient *= 10;
+        }
+    }
+    else if (difference > 0)
+    {
+        // Reduce the scale and round.
+        if (difference > 19)
+        {
+            coefficient = 0;
+        }
+        else
+        {
+            // Remove all but the final discarded digit.
+            for (std::int64_t i = 1; i < difference; ++i)
+            {
+                coefficient /= 10;
+            }
+
+            const auto remainder = coefficient % 10;
+            coefficient /= 10;
+
+            if (remainder >= 5)
+                ++coefficient;
+            else if (remainder <= -5)
+                --coefficient;
+        }
+    }
+
+    // Negative scales must be represented using a scale of zero,
+    // because DecimalValue::scale is unsigned.
+    if (scale < 0)
+    {
+        for (std::int64_t i = 0;
+             i < -static_cast<std::int64_t>(scale) && coefficient != 0;
+             ++i)
+        {
+            if (coefficient > std::numeric_limits<std::int64_t>::max() / 10 ||
+                coefficient < std::numeric_limits<std::int64_t>::min() / 10)
+            {
+                throw QueryNumericOverflow("Decimal rounding overflow");
+            }
+
+            coefficient *= 10;
+        }
+
+        return DecimalValue{coefficient, 0};
+    }
+
+    return DecimalValue{
+        coefficient,
+        static_cast<std::uint32_t>(scale)};
+}
+
 std::string decimalToString(const DecimalValue &value)
 {
     std::string digits = std::to_string(magnitude(value.coefficient));

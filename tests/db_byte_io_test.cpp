@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -284,9 +285,13 @@ namespace
     void testPageCompatibility()
     {
         const Page header = makeHeaderPage(CreateTablePayload{"items", "MYDB", {
-            Column{.name = "id", .type = DataType::Int, .nullable = false,
+            Column{.name = "id", .type = DataType::Int,
+                   .maxLength = std::nullopt, .precision = std::nullopt, .scale = std::nullopt,
+                   .nullable = false,
                    .columnIndex = 0, .storage = FixedColumnStorage{}},
-            Column{.name = "name", .type = DataType::Text, .nullable = true,
+            Column{.name = "name", .type = DataType::Text,
+                   .maxLength = std::nullopt, .precision = std::nullopt, .scale = std::nullopt,
+                   .nullable = true,
                    .columnIndex = 1, .storage = VarColumnStorage{}}}, {}});
         const HeaderPage &schema = std::get<HeaderPage>(header.data);
         const std::vector<Row> rows{

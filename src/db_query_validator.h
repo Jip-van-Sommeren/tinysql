@@ -509,6 +509,8 @@ private:
     //     const HeaderPage &schema,
     //     const std::string &columnName) const;
 
+    std::int64_t getLiteralValue(const Expr &expr);
+
     Value bindLiteralValue(
         const Expr &expr,
         const Column &targetColumn) const;

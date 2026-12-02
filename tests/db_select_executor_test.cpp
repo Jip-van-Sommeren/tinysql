@@ -188,16 +188,6 @@ namespace
             [&database]
             { database.executeSql("SELECT SUM(*) FROM products;"); },
             "SUM(*) was accepted", "Only COUNT");
-        for (const std::string name : {"AVG", "MIN", "MAX"})
-        {
-            requireThrows(
-                [&database, &name]
-                {
-                    database.executeSql("SELECT " + name + "(price) FROM products;");
-                },
-                "Unsupported aggregate was accepted: " + name, "not supported yet");
-        }
-
         database.executeSql("CREATE TABLE overflow_values (number BIGINT);");
         database.executeSql("INSERT INTO overflow_values VALUES (9223372036854775807), (1);");
         requireThrows(
