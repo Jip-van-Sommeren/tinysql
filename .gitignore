@@ -1,12 +1,6 @@
-test
-mydb/
-/tmp
 /build/
 /cmake-build-*/
 src/msvc_stdfloat.hpp
-.codex/
-.agents/
 .vscode/
-*.md
 !readme.md
 
