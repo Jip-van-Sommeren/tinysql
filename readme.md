@@ -100,21 +100,21 @@ To reopen the database in another program or after the first handle has been des
 
 ## SQL support
 
-| Area                       | Implemented functionality                                                                                             |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Queries                    | `SELECT`, expressions, aliases, `*`, qualified columns, `WHERE`                                                       |
-| Joins                      | Inner, left, right, full outer, and cross joins                                                                       |
-| Aggregation                | `GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT(expr)`, `SUM(expr)`                                                          |
-| Expressions                | Arithmetic, comparisons, `AND`, `OR`, `NOT`, `IS NULL`, `IS NOT NULL`, `ABS()`                                        |
-| Writes                     | `INSERT`, including multiple rows and omitted-column defaults; `UPDATE`; `DELETE`                                     |
-| Tables and indexes         | `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `DROP TABLE`, `DROP INDEX`, `TRUNCATE TABLE`                   |
-| Constraints                | Named constraints, primary keys, unique keys, foreign keys, NOT NULL, defaults, CHECK expressions, and composite keys |
-| Schema changes             | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, and `ADD CONSTRAINT ... CHECK`                                           |
-| Result ordering and sizing | `ORDER BY`, `LIMIT`, and `OFFSET`                                                                                     |
+| Area                       | Implemented functionality                                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Queries                    | `SELECT`, expressions, aliases, `*`, qualified columns, `WHERE`                                                                     |
+| Joins                      | Inner, left, right, full outer, and cross joins                                                                                     |
+| Aggregation                | `GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT(expr)`, `SUM(expr)` , `MIN(expr)`, `MAX(expr)`, `AVG(expr)`                                |
+| Expressions                | Arithmetic, comparisons, `AND`, `OR`, `NOT`, `IS NULL`, `IS NOT NULL`, `ABS(expr)`, `ROUND(expr, s)` , `LOWER(expr)`, `UPPER(expr)` |
+| Writes                     | `INSERT`, including multiple rows and omitted-column defaults; `UPDATE`; `DELETE`                                                   |
+| Tables and indexes         | `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `DROP TABLE`, `DROP INDEX`, `TRUNCATE TABLE`                                 |
+| Constraints                | Named constraints, primary keys, unique keys, foreign keys, NOT NULL, defaults, CHECK expressions, and composite keys               |
+| Schema changes             | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, and `ADD CONSTRAINT ... CHECK`                                                         |
+| Result ordering and sizing | `ORDER BY`, `LIMIT`, and `OFFSET`                                                                                                   |
 
 Primary-key and UNIQUE constraints create backing unique indexes. Indexes support incremental updates, ordered cursors, and bulk construction. SQL query execution currently scans tables rather than selecting indexes through a query optimizer.
 
-Supported SQL column types are `INT`/`INTEGER`, `BIGINT`, `DOUBLE`, `DECIMAL`/`NUMERIC`, `TEXT`/`VARCHAR`, `BOOLEAN`, `DATE`, and `DATETIMEOFFSET`/`DATETIME`.
+Supported SQL column types are `INT`/`INTEGER`, `BIGINT`, `SMALLINT`, `DOUBLE`, `FLOAT`, `DECIMAL`/`NUMERIC`, `TEXT`/`VARCHAR`, `BOOLEAN`, `DATE`, and `DATETIMEOFFSET`/`DATETIME`.
 
 - `DECIMAL` stores a signed 64-bit coefficient and a scale of up to 18, with checked arithmetic.
 - `DATE` stores days since 1970-01-01.
