@@ -213,5 +213,3 @@ All implementation files listed above are under [src/](src/).
 - A stored row must fit on one data page, including its overhead; oversized rows are rejected.
 - Function calls in stored CHECK and DEFAULT expressions are not supported.
 - CREATE TABLE cannot currently bind a foreign key referencing the table being created.
-
-- Type arguments such as `VARCHAR(n)` or `DECIMAL(p, s)` are parsed but are not enforced as length or precision declarations.
