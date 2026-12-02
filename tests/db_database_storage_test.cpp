@@ -1,8 +1,11 @@
 #include "db_database.h"
 #include "db_linux_file.h"
+#include "db_page_factory.h"
+#include "db_page_file.h"
 #include "db_storage_engine.h"
 #include "db_test_directory.h"
 #include "db_test_journal.h"
+#include "db_write.h"
 
 #include <iostream>
 #include <optional>
@@ -130,6 +133,84 @@ namespace
                 "SQL INSERT did not permit the next statement or survive reopening");
         require(std::filesystem::file_size(unrelated / "tables/items.table") == 0,
                 "Database modified the working-directory decoy file");
+    }
+
+    void testColumnLimitsPersistence()
+    {
+        TestDirectory directory{"db-column-limits"};
+        const auto root = directory.path / "db";
+        {
+            auto database = Database::create(root, "test");
+            database.executeSql("CREATE TABLE limits (label VARCHAR(12), amount DECIMAL(12, 0), unconstrained DECIMAL);");
+            database.executeSql("INSERT INTO limits VALUES ('kept', 7, 10.25);");
+            database.executeSql("CREATE INDEX by_amount ON limits (amount, label);");
+            database.executeSql("CREATE TABLE legacy (id INT);");
+            database.executeSql("INSERT INTO legacy VALUES (1);");
+            database.executeSql("CREATE INDEX legacy_ids ON legacy (id);");
+        }
+        // Recreate version-1 headers while retaining their existing data/index pages.
+        for (const bool index : {false, true})
+        {
+            PageFile file{LinuxDirectory{root / (index ? "indexes" : "tables")},
+                          index ? "legacy_ids.index" : "legacy.table", LinuxFile::OpenMode::OpenExisting};
+            Page page = index ? decodeIndexHeaderPage(file.readPage(HeaderPageId))
+                              : decodeHeaderPage(file.readPage(HeaderPageId));
+            if (index)
+            {
+                auto &header = std::get<IndexHeaderPage>(page.data);
+                header.version = 1;
+                page.header.freeSpaceStart = calculateHeaderFreeSpaceStart(page.header, header);
+            }
+            else
+            {
+                auto &header = std::get<HeaderPage>(page.data);
+                header.version = 1;
+                page.header.freeSpaceStart = calculateHeaderFreeSpaceStart(page.header, header);
+            }
+            file.writePage(HeaderPageId, encodePage(page));
+        }
+        const auto checkLimits = [](const StorageEngine &engine)
+        {
+            const auto schema = engine.getTableHeader("limits");
+            require(schema.version == HeaderFormatVersion && schema.columns.size() == 3,
+                    "New table header version or schema was lost");
+            require(schema.columns[0].maxLength == 12 && !schema.columns[0].precision && !schema.columns[0].scale,
+                    "VARCHAR length did not survive reopening");
+            require(!schema.columns[1].maxLength && schema.columns[1].precision == 12 && schema.columns[1].scale == 0,
+                    "DECIMAL precision or explicit zero scale did not survive reopening");
+            require(!schema.columns[2].maxLength && !schema.columns[2].precision && !schema.columns[2].scale,
+                    "Unconstrained column acquired limits");
+            const auto index = engine.getIndexHeader("by_amount");
+            require(index.version == HeaderFormatVersion && index.columns.size() == 2 &&
+                        index.columns[0].precision == 12 && index.columns[0].scale == 0 &&
+                        index.columns[1].maxLength == 12,
+                    "Index schema lost its column limits or key order");
+        };
+        {
+            auto engine = StorageEngine::open(root);
+            checkLimits(engine);
+            require(engine.getTableHeader("legacy").version == 1 && engine.getIndexHeader("legacy_ids").version == 1,
+                    "Legacy headers were not read using their original format");
+        }
+        {
+            auto database = Database::open(root, "test");
+            database.executeSql("INSERT INTO limits VALUES ('again', 8, 1.5);");
+            database.executeSql("INSERT INTO legacy VALUES (2);");
+            database.executeSql("ALTER TABLE legacy ADD COLUMN label VARCHAR(8) DEFAULT 'kept';");
+            const auto rows = database.executeSql("SELECT id, label FROM legacy ORDER BY id;").rows;
+            require(rows.size() == 2 && rows[0].values == std::vector<Value>{1, std::string{"kept"}} &&
+                        rows[1].values == std::vector<Value>{2, std::string{"kept"}},
+                    "Adding a bounded column to a legacy table damaged its rows");
+        }
+        {
+            auto engine = StorageEngine::open(root);
+            checkLimits(engine);
+            const auto schema = engine.getTableHeader("legacy");
+            require(schema.version == HeaderFormatVersion && schema.columns[1].maxLength == 8,
+                    "Adding a bounded column did not upgrade the legacy header");
+            require(engine.getIndexHeader("legacy_ids").version == 1,
+                    "Writing the legacy index changed its header format");
+        }
     }
 
     void testMetadataValidation()
@@ -456,6 +537,7 @@ int main()
     try
     {
         testStorageIntegration();
+        testColumnLimitsPersistence();
         testMetadataValidation();
         testRestartValidationBeforeReplay();
         testUnpublishedTailsAreIgnored();

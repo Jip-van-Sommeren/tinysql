@@ -160,6 +160,14 @@ if(BUILD_TESTING)
             COMMAND db_function_test ${function_group})
     endforeach()
 
+    add_executable(db_column_limits_test tests/db_column_limits_test.cpp)
+    db_configure_target(db_column_limits_test PRIVATE)
+    target_link_libraries(db_column_limits_test PRIVATE db_core)
+    foreach(limit_group decimal text writes)
+        add_test(NAME db_column_limits_${limit_group}_test
+            COMMAND db_column_limits_test ${limit_group})
+    endforeach()
+
     add_executable(db_group_by_having_test tests/db_group_by_having_test.cpp)
     db_configure_target(db_group_by_having_test PRIVATE)
     target_link_libraries(db_group_by_having_test PRIVATE db_core)

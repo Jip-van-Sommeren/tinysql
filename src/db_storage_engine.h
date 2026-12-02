@@ -6,6 +6,7 @@
 #include "db_journal_file.h"
 #include "db_read.h"
 #include "db_query_result.h"
+#include "db_decimal.h"
 
 #include <filesystem>
 #include <string>

@@ -116,6 +116,8 @@ Page IndexHeaderPageDecoder::decode()
     IndexHeaderPage headerPage;
     headerPage.magic = decoder.readString();
     headerPage.version = decoder.readUnsigned<std::uint16_t>();
+    if (headerPage.version != 1 && headerPage.version != HeaderFormatVersion)
+        throw std::runtime_error("Unsupported index header version");
     headerPage.pageSize = decoder.readUnsigned<std::uint32_t>();
     headerPage.indexName = decoder.readString();
     headerPage.tableName = decoder.readString();
@@ -136,7 +138,7 @@ Page IndexHeaderPageDecoder::decode()
     HeaderPageDecoder columnDecoder(decoder);
     for (std::uint32_t i = 0; i < schemaCount; ++i)
     {
-        headerPage.columns.push_back(columnDecoder.decodeColumn());
+        headerPage.columns.push_back(columnDecoder.decodeColumn(headerPage.version));
         if (headerPage.columns.back().columnIndex != i)
             throw std::runtime_error("Invalid index schema column position");
     }
@@ -166,6 +168,8 @@ Page HeaderPageDecoder::decode()
     HeaderPage headerPage;
     headerPage.magic = decoder.readString();
     headerPage.version = decoder.readUnsigned<std::uint16_t>();
+    if (headerPage.version != 1 && headerPage.version != HeaderFormatVersion)
+        throw std::runtime_error("Unsupported table header version");
     headerPage.pageSize = decoder.readUnsigned<std::uint32_t>();
     headerPage.tableName = decoder.readString();
 
@@ -174,7 +178,7 @@ Page HeaderPageDecoder::decode()
 
     for (std::uint32_t i = 0; i < columnCount; ++i)
     {
-        headerPage.columns.push_back(decodeColumn());
+        headerPage.columns.push_back(decodeColumn(headerPage.version));
     }
 
     std::uint32_t constraintCount = decoder.readUnsigned<std::uint32_t>();
@@ -195,11 +199,25 @@ Page HeaderPageDecoder::decode()
         .data = std::move(headerPage)};
 }
 
-Column HeaderPageDecoder::decodeColumn()
+Column HeaderPageDecoder::decodeColumn(std::uint16_t version)
 {
+    if (version != 1 && version != HeaderFormatVersion)
+        throw std::runtime_error("Unsupported column format version");
     Column column;
     column.name = decoder.readString();
     column.type = static_cast<DataType>(decoder.readUnsigned<std::uint8_t>());
+    if (version == HeaderFormatVersion)
+    {
+        const auto flags = decoder.readUnsigned<std::uint8_t>();
+        if (flags > 7)
+            throw std::runtime_error("Invalid column metadata flags");
+        if (flags & 1)
+            column.maxLength = decoder.readUnsigned<std::uint32_t>();
+        if (flags & 2)
+            column.precision = decoder.readUnsigned<std::uint8_t>();
+        if (flags & 4)
+            column.scale = decoder.readUnsigned<std::uint8_t>();
+    }
     column.nullable = decoder.readUnsigned<std::uint8_t>() != 0;
     column.columnIndex = decoder.readUnsigned<std::uint32_t>();
     column.storage = decodeColumnStorage();

@@ -14,6 +14,7 @@
 #include "db_types.h"
 
 constexpr size_t PAGE_SIZE = 4096;
+constexpr std::uint16_t HeaderFormatVersion = 2;
 
 struct FixedColumnStorage
 {
@@ -108,7 +109,7 @@ namespace PageHeaderLayout
 struct HeaderPage
 {
     std::string magic = "MYDB";
-    uint16_t version = 1;
+    uint16_t version = HeaderFormatVersion;
     uint32_t pageSize = PAGE_SIZE;
     std::string tableName;
     std::vector<Column> columns;
@@ -128,7 +129,7 @@ struct HeaderPage
 struct IndexHeaderPage
 {
     std::string magic = "MYIX";
-    std::uint16_t version = 1;
+    std::uint16_t version = HeaderFormatVersion;
     std::uint32_t pageSize = PAGE_SIZE;
 
     std::string indexName;

@@ -673,6 +673,7 @@ void BufferManager::addColumn(const Column &column)
 
     headerPage.columns.push_back(column);
     headerPage.columns = buildStoredColumns(headerPage.columns);
+    headerPage.version = HeaderFormatVersion;
 
     headerPageHeader.freeSpaceStart =
         calculateHeaderFreeSpaceStart(headerPageHeader, headerPage);

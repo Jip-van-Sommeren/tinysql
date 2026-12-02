@@ -83,7 +83,7 @@ public:
     explicit HeaderPageDecoder(ByteReader &decoder);
 
     Page decode();
-    Column decodeColumn();
+    Column decodeColumn(std::uint16_t version = HeaderFormatVersion);
 
 private:
     ByteReader &decoder;

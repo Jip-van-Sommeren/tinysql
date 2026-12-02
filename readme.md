@@ -211,7 +211,7 @@ All implementation files listed above are under [src/](src/).
 - Recovery operates at statement boundaries; there is no concurrent transaction or MVCC implementation.
 - Query results and several intermediate operations are materialized in memory. Joins use nested loops.
 - A stored row must fit on one data page, including its overhead; oversized rows are rejected.
-- Function calls in stored CHECK and DEFAULT expressions are not supported. `AVG`, `MIN`, `MAX`, and other declared function IDs are not yet implemented as SQL functions.
+- Function calls in stored CHECK and DEFAULT expressions are not supported.
 - CREATE TABLE cannot currently bind a foreign key referencing the table being created.
 
 - Type arguments such as `VARCHAR(n)` or `DECIMAL(p, s)` are parsed but are not enforced as length or precision declarations.

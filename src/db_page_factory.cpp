@@ -90,7 +90,7 @@ Page makeHeaderPage(
     HeaderPage tableHeader{};
 
     tableHeader.magic = payload.magic;
-    tableHeader.version = 1;
+    tableHeader.version = HeaderFormatVersion;
     tableHeader.pageSize = PAGE_SIZE;
     tableHeader.tableName = payload.tableName;
     tableHeader.columns = buildStoredColumns(payload.columns);
@@ -123,7 +123,7 @@ Page makeHeaderPage(
     IndexHeaderPage tableHeader{};
 
     tableHeader.magic = payload.magic;
-    tableHeader.version = 1;
+    tableHeader.version = HeaderFormatVersion;
     tableHeader.pageSize = PAGE_SIZE;
 
     tableHeader.indexName = payload.indexName;

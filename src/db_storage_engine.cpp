@@ -46,6 +46,34 @@ namespace
         std::erase(result, '-');
         return result;
     }
+
+    constexpr std::uint32_t countDigits(std::int64_t value)
+    {
+        std::uint32_t digits = 1;
+
+        while (value <= -10 || value >= 10)
+        {
+            value /= 10;
+            ++digits;
+        }
+
+        return digits;
+    }
+
+    DecimalValue enforceDecimalConstraints(
+        const DecimalValue &value,
+        std::uint32_t precision,
+        std::int32_t scale)
+    {
+        auto result = decimalScale(value, scale);
+
+        if (countDigits(result.coefficient) > precision)
+        {
+            throw QueryNumericOverflow("Decimal precision exceeded");
+        }
+
+        return result;
+    }
     std::uint32_t checksum(std::span<const std::byte> bytes)
     {
         return static_cast<std::uint32_t>(
@@ -112,7 +140,7 @@ namespace
         return result;
     }
 
-    auto buildRowsToUpdate(const BoundUpdate &update, const std::vector<LocatedRow> &originalRows)
+    auto buildRowsToUpdate(const BoundUpdate &update, const std::vector<LocatedRow> &originalRows, const std::vector<Column> &columns)
     {
         std::vector<LocatedRow> updatedRows{};
         updatedRows.reserve(originalRows.size());
@@ -124,7 +152,17 @@ namespace
             for (const auto &assignment : update.assignments)
             {
                 auto value = evaluateValue(*assignment.expr, original);
+                if (auto *decimal = std::get_if<DecimalValue>(&value))
+                    value = enforceDecimalConstraints(*decimal,
+                                                      *columns.at(assignment.columnId).precision,
+                                                      *columns.at(assignment.columnId).scale);
 
+                if (auto *text = std::get_if<std::string>(&value); (columns.at(assignment.columnId).maxLength && text->size() > *columns.at(assignment.columnId).maxLength))
+                    throw QueryException(QueryErrorCode::Validation,
+                                         std::format("Max Size for {} is {}, got {}",
+                                                     columns.at(assignment.columnId).name,
+                                                     *columns.at(assignment.columnId).maxLength,
+                                                     text->size()));
                 // Convert value to the target column's type here.
                 updated.values.at(assignment.columnId) = std::move(value);
             }
@@ -519,10 +557,9 @@ void StorageEngine::dropColumn(const BoundAlterTable &alter)
             continue;
         const auto schema = getTableHeader(name);
         const bool referencesTarget = std::ranges::any_of(schema.constraints, [&](const BoundConstraint &constraint)
-                                                         {
+                                                          {
                                                              const auto *fk = std::get_if<BoundForeignKeyConstraintExpr>(&constraint);
-                                                             return fk && fk->referencedTableName == alter.name;
-                                                         });
+                                                             return fk && fk->referencedTableName == alter.name; });
         if (referencesTarget)
             openTable(name).updateForeignKeysForDroppedColumn(
                 alter.name, action->column.columnIndex, action->cascade);
@@ -602,7 +639,7 @@ QueryResult StorageEngine::updateRows(const BoundUpdate &update)
     auto table = openTable(update.tableName);
 
     const auto rowsToUpdate = getLocatedRowsFromWhereExpr(update.where, table);
-    const auto updatedLocatedRows = buildRowsToUpdate(update, rowsToUpdate);
+    const auto updatedLocatedRows = buildRowsToUpdate(update, rowsToUpdate, schema.columns);
     std::set<RowId> excludedRows;
     for (const auto &row : rowsToUpdate)
         excludedRows.insert(row.id);

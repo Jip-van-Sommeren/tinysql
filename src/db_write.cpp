@@ -761,6 +761,8 @@ IndexHeaderPageWriter::IndexHeaderPageWriter(ByteWriter &writer) : writer(writer
 
 void IndexHeaderPageWriter::write(const IndexHeaderPage &header)
 {
+    if (header.version != 1 && header.version != HeaderFormatVersion)
+        throw std::runtime_error("Unsupported index header version");
     writer.writeString(header.magic);
     writer.writeUnsigned<std::uint16_t>(header.version);
     writer.writeUnsigned<std::uint32_t>(header.pageSize);
@@ -779,7 +781,7 @@ void IndexHeaderPageWriter::write(const IndexHeaderPage &header)
     writer.writeUnsigned<std::uint32_t>(static_cast<std::uint32_t>(header.columns.size()));
     HeaderPageWriter columnWriter(writer);
     for (const auto &column : header.columns)
-        columnWriter.writeColumn(column);
+        columnWriter.writeColumn(column, header.version);
     writer.writeUnsigned<std::uint8_t>(static_cast<std::uint8_t>(header.unique));
     writer.writeUnsigned<std::uint32_t>(header.rootPageId);
     writer.writeUnsigned<std::uint32_t>(header.nextUnusedPageId);
@@ -790,6 +792,8 @@ HeaderPageWriter::HeaderPageWriter(ByteWriter &writer)
 
 void HeaderPageWriter::write(const HeaderPage &header)
 {
+    if (header.version != 1 && header.version != HeaderFormatVersion)
+        throw std::runtime_error("Unsupported table header version");
     writer.writeString(header.magic);
     writer.writeUnsigned<std::uint16_t>(header.version);
     writer.writeUnsigned<std::uint32_t>(header.pageSize);
@@ -799,7 +803,7 @@ void HeaderPageWriter::write(const HeaderPage &header)
 
     for (const Column &column : header.columns)
     {
-        writeColumn(column);
+        writeColumn(column, header.version);
     }
     writer.writeUnsigned<std::uint32_t>(static_cast<std::uint32_t>(header.constraints.size()));
 
@@ -814,10 +818,26 @@ void HeaderPageWriter::write(const HeaderPage &header)
     writer.writeUnsigned<std::uint32_t>(header.nextUnusedPageId);
 }
 
-void HeaderPageWriter::writeColumn(const Column &column)
+void HeaderPageWriter::writeColumn(const Column &column, std::uint16_t version)
 {
+    if (version != 1 && version != HeaderFormatVersion)
+        throw std::runtime_error("Unsupported column format version");
+    if (version == 1 && (column.maxLength || column.precision || column.scale))
+        throw std::runtime_error("Column limits require header format version 2");
     writer.writeString(column.name);
     writer.writeUnsigned<std::uint8_t>(static_cast<std::uint8_t>(column.type));
+    if (version == HeaderFormatVersion)
+    {
+        // Presence bits preserve the distinction between absent limits and zero.
+        std::uint8_t flags = 0;
+        if (column.maxLength) flags |= 1;
+        if (column.precision) flags |= 2;
+        if (column.scale) flags |= 4;
+        writer.writeUnsigned<std::uint8_t>(flags);
+        if (column.maxLength) writer.writeUnsigned<std::uint32_t>(*column.maxLength);
+        if (column.precision) writer.writeUnsigned<std::uint8_t>(*column.precision);
+        if (column.scale) writer.writeUnsigned<std::uint8_t>(*column.scale);
+    }
     writer.writeUnsigned<std::uint8_t>(column.nullable ? 1 : 0);
     writer.writeUnsigned<std::uint32_t>(column.columnIndex);
     writeColumnStorage(column.storage);

@@ -657,6 +657,33 @@ namespace
                op == BinaryOperator::Multiply ||
                op == BinaryOperator::Divide;
     }
+    constexpr std::uint32_t countDigits(std::int64_t value)
+    {
+        std::uint32_t digits = 1;
+
+        while (value <= -10 || value >= 10)
+        {
+            value /= 10;
+            ++digits;
+        }
+
+        return digits;
+    }
+
+    DecimalValue enforceDecimalConstraints(
+        const DecimalValue &value,
+        std::uint32_t precision,
+        std::int32_t scale)
+    {
+        auto result = decimalScale(value, scale);
+
+        if (countDigits(result.coefficient) > precision)
+        {
+            throw QueryNumericOverflow("Decimal precision exceeded");
+        }
+
+        return result;
+    }
 
     std::int64_t valueToInt64Exact(const Value &value)
     {
@@ -1813,7 +1840,7 @@ BoundInsert QueryValidator::validateStatement(const InsertStatement &statement)
                         bContext_.findDefaultConstraint(column.columnIndex, statement.tableName))
                 {
                     // Defaults are already bound and cannot reference a row.
-                    const Value value = evaluateValue(*defaultConstraint->value, Row{});
+                    const Value value = evaluateValue(*defaultConstraint->value);
                     row.values[column.columnIndex] = convertForColumn(value, column);
                 }
             }
@@ -1852,7 +1879,7 @@ Value QueryValidator::bindLiteralValue(
     }
 
     const auto bound = bindExpr(expr);
-    return convertForColumn(evaluateValue(*bound, Row{}), targetColumn);
+    return convertForColumn(evaluateValue(*bound), targetColumn);
 }
 
 Value QueryValidator::convertForColumn(
@@ -1924,6 +1951,8 @@ Value QueryValidator::convertForColumn(
 
     case DataType::Decimal:
     {
+        if (targetColumn.precision && targetColumn.scale)
+            return enforceDecimalConstraints(valueToDecimal(value), *targetColumn.precision, *targetColumn.scale);
         return valueToDecimal(value);
     }
 
@@ -1953,6 +1982,11 @@ Value QueryValidator::convertForColumn(
         if (!string)
         {
             throw QueryException(QueryErrorCode::Validation, "Expected string value for column: " + targetColumn.name);
+        }
+
+        if (targetColumn.maxLength && string->size() > *targetColumn.maxLength)
+        {
+            throw QueryException(QueryErrorCode::Validation, std::format("Max Size for {} is {}, got {}", targetColumn.name, *targetColumn.maxLength, string->size()));
         }
 
         return *string;

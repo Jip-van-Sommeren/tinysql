@@ -178,7 +178,7 @@ public:
     explicit HeaderPageWriter(ByteWriter &writer);
 
     void write(const HeaderPage &header);
-    void writeColumn(const Column &column);
+    void writeColumn(const Column &column, std::uint16_t version = HeaderFormatVersion);
 
 private:
     ByteWriter &writer;

@@ -149,28 +149,41 @@ namespace
         };
 
         constexpr auto maxSize = std::numeric_limits<std::size_t>::max();
-        rejected([&] { writer.seek(9); });
-        rejected([&] { writer.seek(maxSize); });
-        rejected([&] { writer.writeUnsigned<std::uint64_t>(1); });
-        rejected([&] { writer.writeUnsignedAt<std::uint32_t>(7, 1); });
-        rejected([&] { writer.writeUnsignedAt<std::uint32_t>(maxSize, 1); });
-        rejected([&] { writer.writeBytes(before.data(), maxSize); });
-        rejected([&] { writer.writeBytesAt(maxSize, nullptr, 0); });
-        rejected([&] { writer.writeBytesAt(2, before.data(), maxSize); });
-        rejected([&] { writer.writeString("abc"); }); // Prefix fits, payload does not.
+        rejected([&]
+                 { writer.seek(9); });
+        rejected([&]
+                 { writer.seek(maxSize); });
+        rejected([&]
+                 { writer.writeUnsigned<std::uint64_t>(1); });
+        rejected([&]
+                 { writer.writeUnsignedAt<std::uint32_t>(7, 1); });
+        rejected([&]
+                 { writer.writeUnsignedAt<std::uint32_t>(maxSize, 1); });
+        rejected([&]
+                 { writer.writeBytes(before.data(), maxSize); });
+        rejected([&]
+                 { writer.writeBytesAt(maxSize, nullptr, 0); });
+        rejected([&]
+                 { writer.writeBytesAt(2, before.data(), maxSize); });
+        rejected([&]
+                 { writer.writeString("abc"); }); // Prefix fits, payload does not.
         writer.seek(7);
-        rejected([&] { writer.writeString(""); }); // Prefix itself is truncated.
+        rejected([&]
+                 { writer.writeString(""); }); // Prefix itself is truncated.
 
         writer.seek(2);
-        requireThrows<std::invalid_argument>([&] { writer.writeBytes(nullptr, 1); });
-        requireThrows<std::invalid_argument>([&] { writer.writeBytesAt(0, nullptr, 1); });
+        requireThrows<std::invalid_argument>([&]
+                                             { writer.writeBytes(nullptr, 1); });
+        requireThrows<std::invalid_argument>([&]
+                                             { writer.writeBytesAt(0, nullptr, 1); });
         require(writer.position() == 2 && writer.bytes() == before,
                 "Null-source failure changed writer state");
 
         writer.seek(writer.size());
         writer.writeBytes(nullptr, 0);
         writer.writeBytesAt(writer.size(), nullptr, 0);
-        rejected([&] { writer.writeUnsigned<std::uint8_t>(0); });
+        rejected([&]
+                 { writer.writeUnsigned<std::uint8_t>(0); });
         require(writer.size() == 8 && writer.bytes().size() == 8, "Writer grew its buffer");
     }
 
@@ -186,43 +199,57 @@ namespace
             require(reader.position() == position, "Failed read moved the position");
         };
         constexpr auto maxSize = std::numeric_limits<std::size_t>::max();
-        rejected([&] { reader.seek(9); });
-        rejected([&] { reader.seek(maxSize); });
-        rejected([&] { reader.readUnsigned<std::uint64_t>(); });
-        rejected([&] { reader.readUnsignedAt<std::uint32_t>(7); });
-        rejected([&] { reader.readUnsignedAt<std::uint32_t>(maxSize); });
-        rejected([&] { reader.readBytes(maxSize); }); // Must validate before allocating.
-        rejected([&] { reader.readBytesAt(2, maxSize); });
-        rejected([&] { reader.readBytesAt(maxSize, 0); });
+        rejected([&]
+                 { reader.seek(9); });
+        rejected([&]
+                 { reader.seek(maxSize); });
+        rejected([&]
+                 { reader.readUnsigned<std::uint64_t>(); });
+        rejected([&]
+                 { reader.readUnsignedAt<std::uint32_t>(7); });
+        rejected([&]
+                 { reader.readUnsignedAt<std::uint32_t>(maxSize); });
+        rejected([&]
+                 { reader.readBytes(maxSize); }); // Must validate before allocating.
+        rejected([&]
+                 { reader.readBytesAt(2, maxSize); });
+        rejected([&]
+                 { reader.readBytesAt(maxSize, 0); });
         std::array<std::byte, 8> output{};
         output.fill(std::byte{0xab});
         const auto untouched = output;
-        rejected([&] { reader.readBytes(output.data(), output.size()); });
+        rejected([&]
+                 { reader.readBytes(output.data(), output.size()); });
         require(output == untouched, "Failed read changed the destination");
-        requireThrows<std::invalid_argument>([&] { reader.readBytes(nullptr, 1); });
+        requireThrows<std::invalid_argument>([&]
+                                             { reader.readBytes(nullptr, 1); });
         require(reader.position() == 2, "Null-destination failure moved the position");
 
         reader.seek(reader.size());
         reader.readBytes(nullptr, 0);
         require(reader.readBytes(0).empty(), "Zero-size read at end failed");
         require(reader.readBytesAt(reader.size(), 0).empty(), "Zero-size offset read failed");
-        rejected([&] { reader.readUnsigned<std::uint8_t>(); });
+        rejected([&]
+                 { reader.readUnsigned<std::uint8_t>(); });
 
         // Reading a truncated string must not consume its length prefix.
         ByteWriter strings(8);
         strings.writeUnsignedAt<std::uint32_t>(1, 4);
         ByteReader truncated(strings.bytes());
         truncated.seek(1);
-        requireThrows<std::out_of_range>([&] { truncated.readString(); });
+        requireThrows<std::out_of_range>([&]
+                                         { truncated.readString(); });
         require(truncated.position() == 1, "Truncated string consumed its prefix");
         strings.writeUnsignedAt<std::uint32_t>(1, std::numeric_limits<std::uint32_t>::max());
-        requireThrows<std::out_of_range>([&] { truncated.readString(); });
+        requireThrows<std::out_of_range>([&]
+                                         { truncated.readString(); });
         require(truncated.position() == 1, "Oversized string consumed its prefix");
 
         for (std::size_t length = 0; length < sizeof(std::uint32_t); ++length)
         {
             ByteReader prefix(std::span<const std::byte>{buffer}.first(length));
-            requireThrows<std::out_of_range>([&] { prefix.readString(); });
+            requireThrows<std::out_of_range>([&]
+                                             { prefix.readString(); });
             require(prefix.position() == 0, "Incomplete prefix moved the position");
         }
     }
@@ -233,16 +260,21 @@ namespace
         empty.seek(0);
         empty.writeBytes(nullptr, 0);
         empty.writeBytesAt(0, nullptr, 0);
-        requireThrows<std::out_of_range>([&] { empty.seek(1); });
-        requireThrows<std::out_of_range>([&] { empty.writeString(""); });
-        requireThrows<std::out_of_range>([&] { empty.writeUnsigned<std::uint8_t>(0); });
+        requireThrows<std::out_of_range>([&]
+                                         { empty.seek(1); });
+        requireThrows<std::out_of_range>([&]
+                                         { empty.writeString(""); });
+        requireThrows<std::out_of_range>([&]
+                                         { empty.writeUnsigned<std::uint8_t>(0); });
         ByteReader emptyReader(std::span<const std::byte>{});
         emptyReader.seek(0);
         emptyReader.readBytes(nullptr, 0);
         require(emptyReader.readBytes(0).empty(), "Empty buffer read failed");
         require(emptyReader.readBytesAt(0, 0).empty(), "Empty buffer offset read failed");
-        requireThrows<std::out_of_range>([&] { emptyReader.seek(1); });
-        requireThrows<std::out_of_range>([&] { emptyReader.readUnsigned<std::uint8_t>(); });
+        requireThrows<std::out_of_range>([&]
+                                         { emptyReader.seek(1); });
+        requireThrows<std::out_of_range>([&]
+                                         { emptyReader.readUnsigned<std::uint8_t>(); });
 
         const std::array<std::byte, 8> bytes{
             std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
@@ -282,17 +314,118 @@ namespace
         return hash;
     }
 
+    void testColumnMetadata()
+    {
+        for (unsigned flags = 0; flags < 8; ++flags)
+        {
+            for (const bool zero : {false, true})
+            {
+                for (const ColumnStorage &storage : {
+                         ColumnStorage{FixedColumnStorage{8, 12}}, ColumnStorage{VarColumnStorage{2}}})
+                {
+                    Column column{};
+                    column.name = "value";
+                    column.type = DataType::Decimal;
+                    column.columnIndex = 3;
+                    column.storage = storage;
+                    if (flags & 1)
+                        column.maxLength = zero ? 0 : std::numeric_limits<std::uint32_t>::max();
+                    if (flags & 2)
+                        column.precision = zero ? 0 : std::numeric_limits<std::uint8_t>::max();
+                    if (flags & 4)
+                        column.scale = zero ? 0 : std::numeric_limits<std::uint8_t>::max();
+
+                    ByteWriter writer(64);
+                    HeaderPageWriter(writer).writeColumn(column);
+                    const auto bytes = std::span{writer.bytes()}.first(writer.position());
+                    ByteReader reader(bytes);
+                    const Column decoded = HeaderPageDecoder(reader).decodeColumn();
+                    require(decoded.maxLength == column.maxLength && decoded.precision == column.precision &&
+                                decoded.scale == column.scale,
+                            "Column limits lost their presence or value");
+                    require(decoded.name == column.name && decoded.type == column.type &&
+                                decoded.nullable == column.nullable && decoded.columnIndex == column.columnIndex,
+                            "Column limits shifted the following fields");
+                    require(reader.position() == writer.position(), "Column decoder consumed the wrong size");
+                    ByteWriter reencoded(64);
+                    HeaderPageWriter(reencoded).writeColumn(decoded);
+                    require(reencoded.bytes() == writer.bytes(), "Column storage or metadata did not round trip");
+
+                    for (std::size_t end = 0; end < bytes.size(); ++end)
+                        requireThrows<std::out_of_range>([&]
+                                                         {
+                            ByteReader truncated(bytes.first(end));
+                            HeaderPageDecoder(truncated).decodeColumn(); });
+                    writer.writeUnsignedAt<std::uint8_t>(sizeof(std::uint32_t) + column.name.size() + 1, 8);
+                    requireThrows<std::runtime_error>([&]
+                                                      {
+                        ByteReader invalid(writer.bytes());
+                        HeaderPageDecoder(invalid).decodeColumn(); });
+                }
+            }
+        }
+    }
+
+    void testHeaderMetadata()
+    {
+        for (const std::uint16_t version : {std::uint16_t{1}, HeaderFormatVersion})
+        {
+            Column label{};
+            label.name = "label";
+            label.type = DataType::Text;
+            label.nullable = true;
+            Column amount{};
+            amount.name = "amount";
+            amount.type = DataType::Decimal;
+            if (version == HeaderFormatVersion)
+            {
+                label.maxLength = 100;
+                amount.precision = 18;
+                amount.scale = 0;
+            }
+            for (const bool index : {false, true})
+            {
+                Page page = index
+                                ? makeHeaderPage(CreateIndexPayload{"by_values", "items", "MYIX", {0, 1}, {label, amount}, true})
+                                : makeHeaderPage(CreateTablePayload{"items", "MYDB", {label, amount}, {}});
+                auto &storedVersion = index ? std::get<IndexHeaderPage>(page.data).version : std::get<HeaderPage>(page.data).version;
+                storedVersion = version;
+                page.header.freeSpaceStart = index
+                                                 ? calculateHeaderFreeSpaceStart(page.header, std::get<IndexHeaderPage>(page.data))
+                                                 : calculateHeaderFreeSpaceStart(page.header, std::get<HeaderPage>(page.data));
+                const auto decode = [index](const RawPage &raw)
+                {
+                    return index ? decodeIndexHeaderPage(raw) : decodeHeaderPage(raw);
+                };
+                const RawPage encoded = encodePage(page);
+                const Page decoded = decode(encoded);
+                const auto &columns = index ? std::get<IndexHeaderPage>(decoded.data).columns : std::get<HeaderPage>(decoded.data).columns;
+                require(columns.size() == 2 && columns[0].maxLength == label.maxLength &&
+                            columns[1].precision == amount.precision && columns[1].scale == amount.scale,
+                        "Header did not preserve column limits");
+                require(!columns[0].precision && !columns[0].scale && !columns[1].maxLength,
+                        "Header populated absent column limits");
+                require(encodePage(decoded).bytes == encoded.bytes, "Header version did not round trip");
+
+                RawPage invalid = encoded;
+                invalid.bytes[PageHeaderLayout::Size + sizeof(std::uint32_t) + 4] = std::byte{99};
+                requireThrows<std::runtime_error>([&]
+                                                  { decode(invalid); });
+                storedVersion = 99;
+                requireThrows<std::runtime_error>([&]
+                                                  { encodePage(page); });
+                storedVersion = 1;
+                auto &storedColumns = index ? std::get<IndexHeaderPage>(page.data).columns : std::get<HeaderPage>(page.data).columns;
+                storedColumns[0].maxLength = 0;
+                requireThrows<std::runtime_error>([&]
+                                                  { encodePage(page); });
+            }
+        }
+    }
+
     void testPageCompatibility()
     {
-        const Page header = makeHeaderPage(CreateTablePayload{"items", "MYDB", {
-            Column{.name = "id", .type = DataType::Int,
-                   .maxLength = std::nullopt, .precision = std::nullopt, .scale = std::nullopt,
-                   .nullable = false,
-                   .columnIndex = 0, .storage = FixedColumnStorage{}},
-            Column{.name = "name", .type = DataType::Text,
-                   .maxLength = std::nullopt, .precision = std::nullopt, .scale = std::nullopt,
-                   .nullable = true,
-                   .columnIndex = 1, .storage = VarColumnStorage{}}}, {}});
+        const Page header = makeHeaderPage(CreateTablePayload{"items", "MYDB", {Column{.name = "id", .type = DataType::Int, .maxLength = std::nullopt, .precision = std::nullopt, .scale = std::nullopt, .nullable = false, .columnIndex = 0, .storage = FixedColumnStorage{}}, Column{.name = "name", .type = DataType::Text, .maxLength = std::nullopt, .precision = std::nullopt, .scale = std::nullopt, .nullable = true, .columnIndex = 1, .storage = VarColumnStorage{}}}, {}});
         const HeaderPage &schema = std::get<HeaderPage>(header.data);
         const std::vector<Row> rows{
             Row{{std::int32_t{0x12345678}, std::string{"a\0b", 3}}},
@@ -305,11 +438,16 @@ namespace
         Page legacyHeader = header;
         legacyHeader.header.nextPageId = 0;
         auto &legacySchema = std::get<HeaderPage>(legacyHeader.data);
+        legacySchema.version = 1;
         legacySchema.firstDataPageId = 0;
         legacySchema.lastDataPageId = 0;
         legacySchema.nextUnusedPageId = 1;
+        legacyHeader.header.freeSpaceStart = calculateHeaderFreeSpaceStart(legacyHeader.header, legacySchema);
         require(pageHash(encodePage(legacyHeader)) == 10188868826003330422ULL,
                 "Header page format changed");
+        const Page decodedLegacy = decodeHeaderPage(encodePage(legacyHeader));
+        require(encodePage(decodedLegacy).bytes == encodePage(legacyHeader).bytes,
+                "Legacy header bytes changed after decoding");
         const RawPage headerBytes = encodePage(header);
         const Page decodedHeader = decodeHeaderPage(headerBytes);
         require(decodedHeader.header.nextPageId == 1,
@@ -347,7 +485,8 @@ namespace
         require(rawReader.position() == 0, "Slot decoding moved the reader position");
         require(std::all_of(data.begin() + decoded.header.freeSpaceStart,
                             data.begin() + decoded.header.freeSpaceEnd,
-                            [](std::byte byte) { return byte == std::byte{0}; }),
+                            [](std::byte byte)
+                            { return byte == std::byte{0}; }),
                 "Free-space padding is not zeroed");
 
         decodedData.slots[0].set(SlotFlag::Deleted);
@@ -374,5 +513,7 @@ int main()
     testWriterFailures();
     testReaderFailures();
     testEmptyAndRawBuffers();
+    testColumnMetadata();
+    testHeaderMetadata();
     testPageCompatibility();
 }

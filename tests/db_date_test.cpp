@@ -24,14 +24,21 @@ namespace
 {
     void require(bool condition, const std::string &message)
     {
-        if (!condition) throw std::runtime_error(message);
+        if (!condition)
+            throw std::runtime_error(message);
     }
 
     template <typename Function>
     void requireError(Function function, const std::string &message)
     {
-        try { function(); }
-        catch (const std::exception &) { return; }
+        try
+        {
+            function();
+        }
+        catch (const std::exception &)
+        {
+            return;
+        }
         throw std::runtime_error("Expected rejection: " + message);
     }
 
@@ -48,14 +55,18 @@ namespace
         // Check both stored fields explicitly: instant equality must not hide
         // a lost or incorrectly applied display offset during serialization.
         require(datetime && datetime->msSinceEpoch == milliseconds &&
-                    datetime->minutesOffset == offset, message);
+                    datetime->minutesOffset == offset,
+                message);
     }
 
     template <typename Function>
     void requireQueryError(Function function, const std::string &message,
                            QueryErrorCode code = QueryErrorCode::Validation)
     {
-        try { function(); }
+        try
+        {
+            function();
+        }
         catch (const QueryException &error)
         {
             require(error.code() == code, "Wrong query error category: " + message);
@@ -171,9 +182,10 @@ namespace
             require(output.str() == text, "Date formatting changed the calendar date");
         }
         for (const std::string text : {"", "not-a-date", "2026/11/18", "2026-00-18", "2026-13-18",
-                 "2026-11-00", "2026-11-31", "2026-02-29", "1900-02-29", "2100-02-29",
-                 "2026-11-18x", "2026-11-18 12:00:00"})
-            requireError([&] { Parser::dateToDays(text); }, text);
+                                       "2026-11-00", "2026-11-31", "2026-02-29", "1900-02-29", "2100-02-29",
+                                       "2026-11-18x", "2026-11-18 12:00:00"})
+            requireError([&]
+                         { Parser::dateToDays(text); }, text);
         require(Parser::dateToDays("2024-03-01") - Parser::dateToDays("2024-02-28") == 2, "Leap day was skipped");
         require(Parser::dateToDays("1900-03-01") - Parser::dateToDays("1900-02-28") == 1, "Century leap-year rule is wrong");
         require(DateValue{-1} < DateValue{0} && DateValue{0} == DateValue{0}, "Date ordering is not signed");
@@ -197,7 +209,8 @@ namespace
         (void)parse("SELECT (DATE '1970-01-01') = DATE '1970-01-01';");
         (void)parse("INSERT INTO events VALUES (1, DATE '2000-02-29', 'leap');");
         for (const std::string sql : {"SELECT DATE 123;", "SELECT DATE;", "SELECT DATE NULL;", "SELECT DATE '2026-02-30';"})
-            requireError([&] { parse(sql); }, sql);
+            requireError([&]
+                         { parse(sql); }, sql);
     }
 
     void testBinding()
@@ -205,7 +218,7 @@ namespace
         MemoryCatalog catalog;
         QueryValidator validator{catalog};
         const auto inserted = std::get<BoundInsert>(bindSql(validator,
-            "INSERT INTO events VALUES (1, '1970-01-01', '1970-01-01'), (2, DATE '1969-12-31', 'old'), (3, NULL, NULL);"));
+                                                            "INSERT INTO events VALUES (1, '1970-01-01', '1970-01-01'), (2, DATE '1969-12-31', 'old'), (3, NULL, NULL);"));
         requireDate(inserted.rows[0].values[1], 0, "Implicit INSERT date was not converted");
         requireDate(inserted.rows[1].values[1], -1, "Explicit INSERT date changed type or value");
         require(std::get<std::string>(inserted.rows[0].values[2]) == "1970-01-01", "TEXT column was implicitly converted");
@@ -215,17 +228,17 @@ namespace
                 "Projection lost DATE/TEXT type distinction");
         require(select.projections[0].outputName == "DATE '1970-01-01'", "DATE projection label is incorrect");
         const auto text = std::get<BoundSelect>(bindSql(validator, "SELECT '2026-02-30' FROM events;"));
-        require(std::get<std::string>(evaluateValue(*text.projections[0].expr, Row{})) == "2026-02-30",
+        require(std::get<std::string>(evaluateValue(*text.projections[0].expr)) == "2026-02-30",
                 "A plain text literal was validated as a date");
         for (const std::string sql : {"UPDATE events SET happened = '1970-01-01';",
-                                     "UPDATE events SET happened = DATE '1970-01-01';"})
+                                      "UPDATE events SET happened = DATE '1970-01-01';"})
         {
             const auto update = std::get<BoundUpdate>(bindSql(validator, sql));
             require(update.assignments[0].expr->type() == DataType::Date, "UPDATE literal was not converted to DATE");
-            requireDate(evaluateValue(*update.assignments[0].expr, Row{}), 0, "UPDATE converted to the wrong day");
+            requireDate(evaluateValue(*update.assignments[0].expr), 0, "UPDATE converted to the wrong day");
         }
         for (const std::string predicate : {"happened = '1970-01-01'", "'1970-01-01' = happened",
-                 "DATE '1970-01-01' = '1970-01-01'", "'1970-01-01' = DATE '1970-01-01'"})
+                                            "DATE '1970-01-01' = '1970-01-01'", "'1970-01-01' = DATE '1970-01-01'"})
         {
             const auto query = std::get<BoundSelect>(bindSql(validator, "SELECT id FROM events WHERE " + predicate + ';'));
             const auto &comparison = dynamic_cast<const BoundBinaryExpr &>(*query.where);
@@ -235,20 +248,27 @@ namespace
                     "Bound date predicate did not evaluate correctly");
         }
         for (const std::string sql : {"INSERT INTO events VALUES (1, '2026-02-30', 'bad');",
-                 "INSERT INTO events VALUES (1, 0, 'bad');", "INSERT INTO events VALUES (1, TRUE, 'bad');",
-                 "INSERT INTO events VALUES (DATE '1970-01-01', NULL, 'bad');",
-                 "INSERT INTO events VALUES (1, NULL, DATE '1970-01-01');",
-                 "SELECT id FROM events WHERE happened = 'not-a-date';",
-                 "SELECT id FROM events WHERE happened = id;", "SELECT id FROM events WHERE happened = label;",
-                 "UPDATE events SET happened = 0;", "UPDATE events SET happened = '2026-02-30';",
-                 "SELECT happened + 1 FROM events;", "SELECT happened * 2 FROM events;",
-                 "SELECT SUM(happened) FROM events;", "SELECT ABS(happened) FROM events;"})
-            requireError([&] { bindSql(validator, sql); }, sql);
+                                      "INSERT INTO events VALUES (1, 0, 'bad');", "INSERT INTO events VALUES (1, TRUE, 'bad');",
+                                      "INSERT INTO events VALUES (DATE '1970-01-01', NULL, 'bad');",
+                                      "INSERT INTO events VALUES (1, NULL, DATE '1970-01-01');",
+                                      "SELECT id FROM events WHERE happened = 'not-a-date';",
+                                      "SELECT id FROM events WHERE happened = id;", "SELECT id FROM events WHERE happened = label;",
+                                      "UPDATE events SET happened = 0;", "UPDATE events SET happened = '2026-02-30';",
+                                      "SELECT happened + 1 FROM events;", "SELECT happened * 2 FROM events;",
+                                      "SELECT SUM(happened) FROM events;", "SELECT ABS(happened) FROM events;"})
+            requireError([&]
+                         { bindSql(validator, sql); }, sql);
     }
 
     void testEvaluator()
     {
-        struct Comparison { BinaryOperator op; bool less; bool equal; bool greater; };
+        struct Comparison
+        {
+            BinaryOperator op;
+            bool less;
+            bool equal;
+            bool greater;
+        };
         const std::array cases{
             Comparison{BinaryOperator::Eq, false, true, false}, Comparison{BinaryOperator::Ne, true, false, true},
             Comparison{BinaryOperator::Lt, true, false, false}, Comparison{BinaryOperator::Le, true, true, false},
@@ -256,30 +276,31 @@ namespace
         for (const auto &test : cases)
         {
             const BoundBinaryExpr expr{test.op, std::make_unique<BoundColumnExpr>(0, DataType::Date),
-                std::make_unique<BoundColumnExpr>(1, DataType::Date), DataType::Boolean};
+                                       std::make_unique<BoundColumnExpr>(1, DataType::Date), DataType::Boolean};
             for (const auto &[row, expected] : std::array{
-                std::pair{Row{{DateValue{-1}, DateValue{0}}}, test.less},
-                std::pair{Row{{DateValue{0}, DateValue{0}}}, test.equal},
-                std::pair{Row{{DateValue{0}, DateValue{-1}}}, test.greater}})
+                     std::pair{Row{{DateValue{-1}, DateValue{0}}}, test.less},
+                     std::pair{Row{{DateValue{0}, DateValue{0}}}, test.equal},
+                     std::pair{Row{{DateValue{0}, DateValue{-1}}}, test.greater}})
                 require(std::get<bool>(evaluateValue(expr, row)) == expected, "Incorrect date comparison");
             for (const Row &row : {Row{{std::monostate{}, DateValue{0}}}, Row{{DateValue{0}, std::monostate{}}}})
                 require(std::holds_alternative<std::monostate>(evaluateValue(expr, row)) && !evaluatePredicate(expr, row),
                         "Date/NULL comparison did not produce UNKNOWN");
-            requireError([&] { evaluateValue(expr, Row{{DateValue{0}, std::int32_t{0}}}); }, "Date/integer comparison");
-            requireError([&] { evaluateValue(expr, Row{{DateValue{0}, std::string{"1970-01-01"}}}); }, "Unconverted date/text comparison");
+            requireError([&]
+                         { evaluateValue(expr, Row{{DateValue{0}, std::int32_t{0}}}); }, "Date/integer comparison");
+            requireError([&]
+                         { evaluateValue(expr, Row{{DateValue{0}, std::string{"1970-01-01"}}}); }, "Unconverted date/text comparison");
         }
     }
 
     void testStorage()
     {
-        const RowSchema schema{buildStoredColumns({
-            Column{"d", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
-                   true, 0, FixedColumnStorage{}},
-            Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
-                   true, 1, VarColumnStorage{}}})};
+        const RowSchema schema{buildStoredColumns({Column{"d", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
+                                                          true, 0, FixedColumnStorage{}},
+                                                   Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
+                                                          true, 1, VarColumnStorage{}}})};
         require(std::get<FixedColumnStorage>(schema.columns[0].storage).size == 4, "DATE is not stored in four bytes");
         for (const Value &date : {Value{DateValue{-719162}}, Value{DateValue{-1}}, Value{DateValue{0}},
-                                 Value{DateValue{2932896}}, Value{std::monostate{}}})
+                                  Value{DateValue{2932896}}, Value{std::monostate{}}})
         {
             const Row row{{date, std::string{"variable payload"}}};
             require(validateRowAgainstSchema(schema.columns, row).valid, "DATE row validation failed");
@@ -299,7 +320,8 @@ namespace
     std::set<std::int32_t> ids(const QueryResult &result)
     {
         std::set<std::int32_t> values;
-        for (const auto &row : result.rows) values.insert(std::get<std::int32_t>(row.values[0]));
+        for (const auto &row : result.rows)
+            values.insert(std::get<std::int32_t>(row.values[0]));
         return values;
     }
 
@@ -328,10 +350,12 @@ namespace
             require(groups.rows.size() == 1 && std::get<std::int64_t>(groups.rows[0].values[1]) == 2,
                     "DATE GROUP BY/HAVING failed");
             const auto before = journal_test::readFile(root / "tables/events.table");
-            requireError([&] { db.executeSql("UPDATE events SET happened = '2026-02-30' WHERE id = 1;"); }, "Invalid UPDATE date");
+            requireError([&]
+                         { db.executeSql("UPDATE events SET happened = '2026-02-30' WHERE id = 1;"); }, "Invalid UPDATE date");
             require(journal_test::readFile(root / "tables/events.table") == before, "Invalid UPDATE changed stored rows");
             require(db.executeSql("DELETE FROM events WHERE happened < '1970-01-03';").affectedRows == 1, "DATE DELETE predicate failed");
-            requireError([&] { db.executeSql("SELECT happened FROM events WHERE happened = label;"); }, "DATE compared to TEXT column");
+            requireError([&]
+                         { db.executeSql("SELECT happened FROM events WHERE happened = label;"); }, "DATE compared to TEXT column");
         }
         auto db = Database::open(root, "dates");
         const auto result = db.executeSql("SELECT happened FROM events WHERE id = 1;");
@@ -350,12 +374,15 @@ namespace
             const auto result = db.executeSql("SELECT happened, explicit_date FROM events;");
             requireDate(result.rows[0].values[0], 0, "Implicit DATE default failed");
             requireDate(result.rows[0].values[1], -1, "Explicit DATE default failed");
-            requireError([&] { db.executeSql("INSERT INTO events (id, happened) VALUES (2, NULL);"); }, "NOT NULL date");
-            requireError([&] { db.executeSql("INSERT INTO events (id, happened) VALUES (2, '1969-12-31');"); }, "DATE CHECK constraint");
+            requireError([&]
+                         { db.executeSql("INSERT INTO events (id, happened) VALUES (2, NULL);"); }, "NOT NULL date");
+            requireError([&]
+                         { db.executeSql("INSERT INTO events (id, happened) VALUES (2, '1969-12-31');"); }, "DATE CHECK constraint");
         }
         auto db = Database::open(root, "dates");
         db.executeSql("INSERT INTO events (id) VALUES (2);");
-        requireError([&] { db.executeSql("UPDATE events SET happened = DATE '1969-12-31';"); }, "Persisted DATE CHECK constraint");
+        requireError([&]
+                     { db.executeSql("UPDATE events SET happened = DATE '1969-12-31';"); }, "Persisted DATE CHECK constraint");
         require(db.executeSql("SELECT * FROM events;").rows.size() == 2, "Persisted date defaults failed");
     }
 
@@ -369,14 +396,16 @@ namespace
             db.executeSql("INSERT INTO events VALUES (1, '1970-01-02'), (2, '1969-12-31'), (3, NULL);");
             db.executeSql("CREATE UNIQUE INDEX dates ON events (happened);");
             db.executeSql("INSERT INTO events VALUES (4, DATE '1970-01-01'), (5, NULL);");
-            requireError([&] { db.executeSql("INSERT INTO events VALUES (6, '1970-01-01');"); }, "Duplicate DATE index key");
+            requireError([&]
+                         { db.executeSql("INSERT INTO events VALUES (6, '1970-01-01');"); }, "Duplicate DATE index key");
             db.executeSql("UPDATE events SET happened = '2000-02-29' WHERE id = 2;");
             db.executeSql("DELETE FROM events WHERE happened = '1970-01-02';");
         }
         index_test::Tree tree(root, "dates", true);
         require(tree.entries.size() == 4, "DATE index was not maintained");
         require(std::holds_alternative<std::monostate>(tree.entries[0].key.values[0]) &&
-                std::holds_alternative<std::monostate>(tree.entries[1].key.values[0]), "NULL DATE index ordering failed");
+                    std::holds_alternative<std::monostate>(tree.entries[1].key.values[0]),
+                "NULL DATE index ordering failed");
         requireDate(tree.entries[2].key.values[0], 0, "DATE index order is incorrect");
         requireDate(tree.entries[3].key.values[0], 11016, "DATE index update is missing");
         tree.verifyRouting();
@@ -391,7 +420,12 @@ namespace
 
     void testOffsetConversion()
     {
-        struct Sample { const char *text; std::int64_t milliseconds; std::int32_t offset; };
+        struct Sample
+        {
+            const char *text;
+            std::int64_t milliseconds;
+            std::int32_t offset;
+        };
         const Sample samples[]{
             {"1970-01-01 00:00:00+00:00", 0, 0},
             {"1970-01-01 01:00:00+01:00", 0, 60},
@@ -414,7 +448,7 @@ namespace
         for (const auto month : {January, July})
         {
             const local_time<milliseconds> local = local_days{2024y / month / 15} +
-                hours{12} + minutes{34} + seconds{56} + milliseconds{789};
+                                                   hours{12} + minutes{34} + seconds{56} + milliseconds{789};
             std::ostringstream text;
             text << local;
             const auto expected = expectedLocalTime(local);
@@ -424,10 +458,11 @@ namespace
         }
 
         for (const std::string text : {"", "invalid", "2024-01-15", "2024-02-30 12:00:00+00:00",
-                 "1900-02-29 12:00:00+00:00", "2024-01-15 25:00:00+00:00",
-                 "2024-01-15 12:60:00+00:00", "2024-01-15 12:00:00+broken",
-                 "2024-01-15 12:00:00+01:00junk", "2024-01-15 12:00:00 junk"})
-            requireQueryError([&] { Parser::dateTimeOffsetToMilliseconds(text); }, text);
+                                       "1900-02-29 12:00:00+00:00", "2024-01-15 25:00:00+00:00",
+                                       "2024-01-15 12:60:00+00:00", "2024-01-15 12:00:00+broken",
+                                       "2024-01-15 12:00:00+01:00junk", "2024-01-15 12:00:00 junk"})
+            requireQueryError([&]
+                              { Parser::dateTimeOffsetToMilliseconds(text); }, text);
 
         // Exercise gaps and folds when the machine's zone has transitions.
         // Fixed-offset zones have no ambiguous/nonexistent local times to test.
@@ -437,17 +472,19 @@ namespace
         while (cursor < end)
         {
             const auto before = zone->get_info(cursor);
-            if (before.end >= end) break;
+            if (before.end >= end)
+                break;
             const auto after = zone->get_info(before.end);
             if (before.offset != after.offset)
             {
                 const auto middle = std::min(before.offset, after.offset) +
-                    abs(after.offset - before.offset) / 2;
+                                    abs(after.offset - before.offset) / 2;
                 const local_time<milliseconds> local{
                     duration_cast<milliseconds>(before.end.time_since_epoch() + middle)};
                 std::ostringstream text;
                 text << local;
-                requireQueryError([&] { Parser::dateTimeOffsetToMilliseconds(text.str()); },
+                requireQueryError([&]
+                                  { Parser::dateTimeOffsetToMilliseconds(text.str()); },
                                   "Local time in a timezone gap or fold");
             }
             require(before.end > cursor, "Timezone fixture did not advance");
@@ -462,7 +499,7 @@ namespace
             Lexer lexer{"SELECT " + keyword + " '1970-01-01 01:00:00.123+01:00';"};
             require(lexer.tokenize()[1].type == TokenType::Keyword, keyword + " is not a keyword");
             const auto statement = parse("SELECT " + keyword +
-                " '1970-01-01 01:00:00.123+01:00' AS t, '1970-01-01 01:00:00+01:00' AS text;");
+                                         " '1970-01-01 01:00:00.123+01:00' AS t, '1970-01-01 01:00:00+01:00' AS text;");
             const auto &select = std::get<SelectStatement>(statement);
             require(select.selectList.size() == 2, "Timestamp parsing consumed the next item");
             const auto &item = dynamic_cast<const ExprSelectItem &>(*select.selectList[0]);
@@ -478,9 +515,11 @@ namespace
             require(column->dataType->type == DataType::DateTimeOffset, "Timestamp column type was not parsed");
         }
         for (const std::string sql : {"SELECT DATETIMEOFFSET;", "SELECT DATETIMEOFFSET 123;",
-                                     "SELECT DATETIMEOFFSET NULL;"})
-            requireQueryError([&] { parse(sql); }, sql, QueryErrorCode::Syntax);
-        requireQueryError([&] { parse("SELECT DATETIMEOFFSET '2024-02-30 12:00:00+00:00';"); },
+                                      "SELECT DATETIMEOFFSET NULL;"})
+            requireQueryError([&]
+                              { parse(sql); }, sql, QueryErrorCode::Syntax);
+        requireQueryError([&]
+                          { parse("SELECT DATETIMEOFFSET '2024-02-30 12:00:00+00:00';"); },
                           "Invalid timestamp literal");
     }
 
@@ -489,18 +528,19 @@ namespace
         OffsetMemoryCatalog catalog;
         QueryValidator validator{catalog};
         const auto insert = std::get<BoundInsert>(bindSql(validator,
-            "INSERT INTO events (id, occurred, label) VALUES "
-            "(1, '1970-01-01 01:00:00.123+01:00', '1970-01-01'), "
-            "(2, DATETIMEOFFSET '1969-12-31 18:30:00-05:30', 'text'), (3, NULL, NULL);"));
+                                                          "INSERT INTO events (id, occurred, label) VALUES "
+                                                          "(1, '1970-01-01 01:00:00.123+01:00', '1970-01-01'), "
+                                                          "(2, DATETIMEOFFSET '1969-12-31 18:30:00-05:30', 'text'), (3, NULL, NULL);"));
         requireDateTimeOffset(insert.rows[0].values[2], 123, 60, "Implicit timestamp INSERT lost its type/offset");
         requireDateTimeOffset(insert.rows[1].values[2], 0, -330, "Explicit timestamp INSERT was converted twice");
         require(std::holds_alternative<std::monostate>(insert.rows[2].values[2]), "Timestamp NULL was converted");
         require(std::get<std::string>(insert.rows[0].values[4]) == "1970-01-01", "TEXT assignment became temporal");
 
         const auto select = std::get<BoundSelect>(bindSql(validator,
-            "SELECT DATETIMEOFFSET '1970-01-01 01:00:00+01:00' AS t, 'not-a-date' AS text FROM events;"));
+                                                          "SELECT DATETIMEOFFSET '1970-01-01 01:00:00+01:00' AS t, 'not-a-date' AS text FROM events;"));
         require(select.projections[0].expr->type() == DataType::DateTimeOffset &&
-                    select.projections[1].expr->type() == DataType::Text, "Projection lost timestamp/TEXT types");
+                    select.projections[1].expr->type() == DataType::Text,
+                "Projection lost timestamp/TEXT types");
         requireDateTimeOffset(evaluateValue(*select.projections[0].expr, Row{}), 0, 60,
                               "Timestamp projection was not bound correctly");
 
@@ -513,11 +553,12 @@ namespace
                                   "Date-only/local timestamp UPDATE did not become local midnight");
         }
         for (const std::string sql : {"UPDATE events SET occurred = 1;",
-                 "UPDATE events SET occurred = 'invalid';",
-                 "INSERT INTO events (id, occurred) VALUES (1, 0);",
-                 "SELECT occurred + 1 FROM events;", "SELECT ABS(occurred) FROM events;",
-                 "SELECT SUM(occurred) FROM events;"})
-            requireQueryError([&] { bindSql(validator, sql); }, sql);
+                                      "UPDATE events SET occurred = 'invalid';",
+                                      "INSERT INTO events (id, occurred) VALUES (1, 0);",
+                                      "SELECT occurred + 1 FROM events;", "SELECT ABS(occurred) FROM events;",
+                                      "SELECT SUM(occurred) FROM events;"})
+            requireQueryError([&]
+                              { bindSql(validator, sql); }, sql);
     }
 
     struct TemporalComparison
@@ -541,12 +582,12 @@ namespace
                            const Value &left, const Value &right, bool expected, const std::string &message)
     {
         const BoundBinaryExpr expr{comparison.op,
-            std::make_unique<BoundColumnExpr>(0, leftType),
-            std::make_unique<BoundColumnExpr>(1, rightType), DataType::Boolean};
+                                   std::make_unique<BoundColumnExpr>(0, leftType),
+                                   std::make_unique<BoundColumnExpr>(1, rightType), DataType::Boolean};
         require(std::get<bool>(evaluateValue(expr, Row{{left, right}})) == expected,
                 message + " (" + comparison.sql + ")");
         for (const Row &row : {Row{{std::monostate{}, right}}, Row{{left, std::monostate{}}},
-                              Row{{std::monostate{}, std::monostate{}}}})
+                               Row{{std::monostate{}, std::monostate{}}}})
             require(std::holds_alternative<std::monostate>(evaluateValue(expr, row)) && !evaluatePredicate(expr, row),
                     "Temporal comparison with NULL did not produce UNKNOWN");
     }
@@ -557,14 +598,14 @@ namespace
         {
             // Display offsets must not participate in instant equality/order.
             requireComparison(comparison, DataType::DateTimeOffset, DataType::DateTimeOffset,
-                DateTimeOffsetValue{0, 60}, DateTimeOffsetValue{0, -330}, comparison.equal,
-                "Same instant with different offsets compared differently");
+                              DateTimeOffsetValue{0, 60}, DateTimeOffsetValue{0, -330}, comparison.equal,
+                              "Same instant with different offsets compared differently");
             requireComparison(comparison, DataType::DateTimeOffset, DataType::DateTimeOffset,
-                DateTimeOffsetValue{-1, 840}, DateTimeOffsetValue{0, -720}, comparison.less,
-                "Timestamp comparison used local clock time or unsigned milliseconds");
+                              DateTimeOffsetValue{-1, 840}, DateTimeOffsetValue{0, -720}, comparison.less,
+                              "Timestamp comparison used local clock time or unsigned milliseconds");
             requireComparison(comparison, DataType::DateTimeOffset, DataType::DateTimeOffset,
-                DateTimeOffsetValue{1, -720}, DateTimeOffsetValue{0, 840}, comparison.greater,
-                "Timestamp comparison lost millisecond precision");
+                              DateTimeOffsetValue{1, -720}, DateTimeOffsetValue{0, 840}, comparison.greater,
+                              "Timestamp comparison lost millisecond precision");
         }
     }
 
@@ -586,8 +627,8 @@ namespace
                                   timestamp, date, reversed, "DATETIMEOFFSET/DATE comparison failed");
             }
             requireComparison(comparison, DataType::Date, DataType::DateTimeOffset,
-                date, DateTimeOffsetValue{midnight + 43'200'000, -330}, comparison.less,
-                "Cross-type comparison discarded the time of day");
+                              date, DateTimeOffsetValue{midnight + 43'200'000, -330}, comparison.less,
+                              "Cross-type comparison discarded the time of day");
         }
     }
 
@@ -595,7 +636,12 @@ namespace
     {
         OffsetMemoryCatalog catalog;
         QueryValidator validator{catalog};
-        struct Predicate { const char *sql; DataType left; DataType right; };
+        struct Predicate
+        {
+            const char *sql;
+            DataType left;
+            DataType right;
+        };
         const Predicate predicates[]{
             {"happened = occurred", DataType::Date, DataType::DateTimeOffset},
             {"occurred = happened", DataType::DateTimeOffset, DataType::Date},
@@ -622,7 +668,7 @@ namespace
         for (const auto &predicate : predicates)
         {
             const auto query = std::get<BoundSelect>(bindSql(validator,
-                "SELECT id FROM events WHERE " + std::string(predicate.sql) + ';'));
+                                                             "SELECT id FROM events WHERE " + std::string(predicate.sql) + ';'));
             const auto &comparison = dynamic_cast<const BoundBinaryExpr &>(*query.where);
             require(matchesBoundType(*comparison.left, predicate.left) && matchesBoundType(*comparison.right, predicate.right),
                     "Temporal literal classification depended on operand order: " + std::string(predicate.sql));
@@ -635,31 +681,32 @@ namespace
                     "Binder rejected or converted a temporal NULL comparison");
         }
         const auto strings = std::get<BoundSelect>(bindSql(validator,
-            "SELECT '2024-01-15' = '2024-01-15 00:00:00' AS same FROM events;"));
+                                                           "SELECT '2024-01-15' = '2024-01-15 00:00:00' AS same FROM events;"));
         const auto &comparison = dynamic_cast<const BoundBinaryExpr &>(*strings.projections[0].expr);
         require(comparison.left->type() == DataType::Text && comparison.right->type() == DataType::Text &&
-                    !std::get<bool>(evaluateValue(comparison, Row{})), "Ordinary TEXT comparison was coerced to temporal values");
+                    !std::get<bool>(evaluateValue(comparison, Row{})),
+                "Ordinary TEXT comparison was coerced to temporal values");
         for (const std::string predicate : {"occurred = id", "id = occurred", "occurred = TRUE",
-                 "occurred = label", "label = occurred", "happened = label", "happened = id",
-                 "occurred = 'not-a-date'", "happened = '2024-02-30 00:00:00+00:00'"})
-            requireQueryError([&] { bindSql(validator, "SELECT id FROM events WHERE " + predicate + ';'); }, predicate);
+                                            "occurred = label", "label = occurred", "happened = label", "happened = id",
+                                            "occurred = 'not-a-date'", "happened = '2024-02-30 00:00:00+00:00'"})
+            requireQueryError([&]
+                              { bindSql(validator, "SELECT id FROM events WHERE " + predicate + ';'); }, predicate);
     }
 
     void testOffsetStorage()
     {
-        const RowSchema schema{buildStoredColumns({
-            Column{"occurred", DataType::DateTimeOffset, std::nullopt, std::nullopt, std::nullopt,
-                   true, 0, FixedColumnStorage{}},
-            Column{"day", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
-                   true, 1, FixedColumnStorage{}},
-            Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
-                   true, 2, VarColumnStorage{}}})};
+        const RowSchema schema{buildStoredColumns({Column{"occurred", DataType::DateTimeOffset, std::nullopt, std::nullopt, std::nullopt,
+                                                          true, 0, FixedColumnStorage{}},
+                                                   Column{"day", DataType::Date, std::nullopt, std::nullopt, std::nullopt,
+                                                          true, 1, FixedColumnStorage{}},
+                                                   Column{"label", DataType::Text, std::nullopt, std::nullopt, std::nullopt,
+                                                          true, 2, VarColumnStorage{}}})};
         require(std::get<FixedColumnStorage>(schema.columns[0].storage).size == 12,
                 "DATETIMEOFFSET needs eight bytes for milliseconds and four for offset minutes");
         require(std::get<FixedColumnStorage>(schema.columns[1].storage).offset == 12,
                 "Column following DATETIMEOFFSET overlaps its offset field");
         for (const auto &timestamp : std::array{DateTimeOffsetValue{-1, -330}, DateTimeOffsetValue{0, 60},
-                                               DateTimeOffsetValue{2'147'483'648'123, 345}})
+                                                DateTimeOffsetValue{2'147'483'648'123, 345}})
         {
             const Row row{{timestamp, DateValue{-1}, std::string{"payload"}}};
             require(validateRowAgainstSchema(schema.columns, row).valid, "DATETIMEOFFSET row validation failed");
@@ -698,10 +745,10 @@ namespace
             auto db = Database::create(root, "timestamps");
             db.executeSql("CREATE TABLE events (id INT, occurred DATETIMEOFFSET, label TEXT);");
             db.executeSql("INSERT INTO events VALUES "
-                "(1, '1970-01-01 01:00:00+01:00', 'east'), "
-                "(2, DATETIMEOFFSET '1969-12-31 18:30:00-05:30', 'west'), "
-                "(3, '1970-01-01 00:00:00.001+00:00', 'after'), "
-                "(4, '1969-12-31 23:59:59.999+00:00', 'before'), (5, NULL, 'missing');");
+                          "(1, '1970-01-01 01:00:00+01:00', 'east'), "
+                          "(2, DATETIMEOFFSET '1969-12-31 18:30:00-05:30', 'west'), "
+                          "(3, '1970-01-01 00:00:00.001+00:00', 'after'), "
+                          "(4, '1969-12-31 23:59:59.999+00:00', 'before'), (5, NULL, 'missing');");
             const std::array predicates{
                 std::pair{"occurred = '1970-01-01 00:00:00+00:00'", std::set<std::int32_t>{1, 2}},
                 std::pair{"'1970-01-01 00:00:00+00:00' = occurred", std::set<std::int32_t>{1, 2}},
@@ -713,12 +760,13 @@ namespace
                 require(ids(db.executeSql("SELECT id FROM events WHERE " + std::string(predicate) + ';')) == expected,
                         "Timestamp WHERE used an offset as part of equality/order: " + std::string(predicate));
             const auto groups = db.executeSql("SELECT COUNT(*) AS n FROM events GROUP BY occurred "
-                "HAVING occurred = '1970-01-01 00:00:00+00:00';");
+                                              "HAVING occurred = '1970-01-01 00:00:00+00:00';");
             require(groups.rows.size() == 1 && std::get<std::int64_t>(groups.rows[0].values[0]) == 2,
                     "GROUP BY split one instant by its display offsets");
             db.executeSql("UPDATE events SET occurred = '1970-01-01 03:00:00+02:00' WHERE id = 3;");
             const auto before = journal_test::readFile(root / "tables/events.table");
-            requireQueryError([&] { db.executeSql("UPDATE events SET occurred = '2024-02-30 12:00:00+00:00';"); },
+            requireQueryError([&]
+                              { db.executeSql("UPDATE events SET occurred = '2024-02-30 12:00:00+00:00';"); },
                               "Invalid timestamp UPDATE");
             require(journal_test::readFile(root / "tables/events.table") == before, "Rejected timestamp UPDATE changed data");
             require(db.executeSql("DELETE FROM events WHERE occurred < '1970-01-01 00:00:00+00:00';").affectedRows == 1,
@@ -740,24 +788,36 @@ namespace
         auto db = Database::create(directory.path / "db", "timestamps");
         db.executeSql("CREATE TABLE events (id INT, happened DATE, occurred DATETIMEOFFSET);");
         db.executeSql("INSERT INTO events VALUES "
-            "(1, '2024-01-15', '2024-01-15 00:00:00'), "
-            "(2, '2024-01-15', '2024-01-15 12:00:00'), "
-            "(3, '2024-01-15', '2024-01-14 23:59:59.999'), "
-            "(4, NULL, '2024-01-15 00:00:00'), (5, '2024-01-15', NULL);");
+                      "(1, '2024-01-15', '2024-01-15 00:00:00'), "
+                      "(2, '2024-01-15', '2024-01-15 12:00:00'), "
+                      "(3, '2024-01-15', '2024-01-14 23:59:59.999'), "
+                      "(4, NULL, '2024-01-15 00:00:00'), (5, '2024-01-15', NULL);");
         for (const auto &comparison : temporalComparisons)
         {
             std::set<std::int32_t> forward;
             std::set<std::int32_t> reverse;
-            if (comparison.equal) { forward.insert(1); reverse.insert(1); }
-            if (comparison.less) { forward.insert(2); reverse.insert(3); }
-            if (comparison.greater) { forward.insert(3); reverse.insert(2); }
+            if (comparison.equal)
+            {
+                forward.insert(1);
+                reverse.insert(1);
+            }
+            if (comparison.less)
+            {
+                forward.insert(2);
+                reverse.insert(3);
+            }
+            if (comparison.greater)
+            {
+                forward.insert(3);
+                reverse.insert(2);
+            }
             require(ids(db.executeSql("SELECT id FROM events WHERE happened " + std::string(comparison.sql) + " occurred;")) == forward,
                     "DATE-column/DATETIMEOFFSET-column comparison failed");
             require(ids(db.executeSql("SELECT id FROM events WHERE occurred " + std::string(comparison.sql) + " happened;")) == reverse,
                     "DATETIMEOFFSET-column/DATE-column comparison failed");
         }
         for (const std::string predicate : {"happened = '2024-01-15 00:00:00'",
-                 "'2024-01-15 00:00:00' = happened", "happened < '2024-01-15 12:00:00'"})
+                                            "'2024-01-15 00:00:00' = happened", "happened < '2024-01-15 12:00:00'"})
             require(ids(db.executeSql("SELECT id FROM events WHERE " + predicate + ';')) == std::set<std::int32_t>{1, 2, 3, 5},
                     "Datetime string compared to a DATE column incorrectly");
         for (const std::string predicate : {"occurred = '2024-01-15'", "'2024-01-15' = occurred"})
@@ -766,7 +826,8 @@ namespace
         const auto unknown = db.executeSql("SELECT happened = occurred AS same FROM events WHERE id = 4;");
         require(std::holds_alternative<std::monostate>(unknown.rows[0].values[0]), "Cross-type SQL NULL did not produce UNKNOWN");
         require(ids(db.executeSql("SELECT a.id FROM events AS a JOIN events AS b ON a.happened = b.occurred WHERE b.id = 1;")) ==
-                    std::set<std::int32_t>{1, 2, 3, 5}, "JOIN did not apply cross-type temporal comparison");
+                    std::set<std::int32_t>{1, 2, 3, 5},
+                "JOIN did not apply cross-type temporal comparison");
     }
 
     void testOffsetDefaultsAndConstraints()
@@ -776,16 +837,18 @@ namespace
         {
             auto db = Database::create(root, "timestamps");
             db.executeSql("CREATE TABLE events (id INT, "
-                "occurred DATETIMEOFFSET NOT NULL DEFAULT '1970-01-01 01:00:00+01:00', "
-                "other DATETIMEOFFSET DEFAULT DATETIMEOFFSET '1969-12-31 18:30:00-05:30', "
-                "CHECK (occurred >= DATETIMEOFFSET '1970-01-01 00:00:00+00:00'));");
+                          "occurred DATETIMEOFFSET NOT NULL DEFAULT '1970-01-01 01:00:00+01:00', "
+                          "other DATETIMEOFFSET DEFAULT DATETIMEOFFSET '1969-12-31 18:30:00-05:30', "
+                          "CHECK (occurred >= DATETIMEOFFSET '1970-01-01 00:00:00+00:00'));");
             db.executeSql("INSERT INTO events (id) VALUES (1);");
-            requireQueryError([&] { db.executeSql("INSERT INTO events (id, occurred) VALUES (2, NULL);"); },
+            requireQueryError([&]
+                              { db.executeSql("INSERT INTO events (id, occurred) VALUES (2, NULL);"); },
                               "Timestamp NOT NULL", QueryErrorCode::Constraint);
-            requireQueryError([&] { db.executeSql("INSERT INTO events (id, occurred) VALUES "
-                "(2, '1969-12-31 23:59:59.999+00:00');"); }, "Timestamp CHECK", QueryErrorCode::Constraint);
+            requireQueryError([&]
+                              { db.executeSql("INSERT INTO events (id, occurred) VALUES "
+                                              "(2, '1969-12-31 23:59:59.999+00:00');"); }, "Timestamp CHECK", QueryErrorCode::Constraint);
             db.executeSql("CREATE TABLE mixed (id INT, happened DATE DEFAULT '2024-01-15', "
-                "occurred DATETIMEOFFSET DEFAULT '2024-01-15', CHECK (occurred >= happened));");
+                          "occurred DATETIMEOFFSET DEFAULT '2024-01-15', CHECK (occurred >= happened));");
             db.executeSql("INSERT INTO mixed (id) VALUES (1);");
         }
         auto db = Database::open(root, "timestamps");
@@ -799,7 +862,8 @@ namespace
         const auto midnight = comparisonMidnight();
         requireDateTimeOffset(db.executeSql("SELECT occurred FROM mixed WHERE id = 2;").rows[0].values[0],
                               midnight.msSinceEpoch, midnight.minutesOffset, "Date-only timestamp default lost local midnight");
-        requireQueryError([&] { db.executeSql("UPDATE mixed SET occurred = '2024-01-14 23:59:59.999';"); },
+        requireQueryError([&]
+                          { db.executeSql("UPDATE mixed SET occurred = '2024-01-14 23:59:59.999';"); },
                           "Persisted cross-type CHECK", QueryErrorCode::Constraint);
         require(db.executeSql("SELECT * FROM mixed;").rows.size() == 2, "Rejected cross-type UPDATE lost rows");
     }
@@ -812,9 +876,10 @@ namespace
             auto db = Database::create(root, "timestamps");
             db.executeSql("CREATE TABLE events (id INT, occurred DATETIMEOFFSET);");
             db.executeSql("INSERT INTO events VALUES (1, '1970-01-01 01:00:00+01:00'), "
-                "(2, '1970-01-01 00:00:00.001+00:00'), (3, NULL);");
+                          "(2, '1970-01-01 00:00:00.001+00:00'), (3, NULL);");
             db.executeSql("CREATE UNIQUE INDEX timestamps ON events (occurred);");
-            requireQueryError([&] { db.executeSql("INSERT INTO events VALUES (6, '1970-01-01 00:00:00+00:00');"); },
+            requireQueryError([&]
+                              { db.executeSql("INSERT INTO events VALUES (6, '1970-01-01 00:00:00+00:00');"); },
                               "Same instant with another offset in a UNIQUE index", QueryErrorCode::Constraint);
             db.executeSql("INSERT INTO events VALUES (4, '1969-12-31 18:30:01-05:30'), (5, NULL);");
             db.executeSql("UPDATE events SET occurred = '1969-12-31 23:59:59.999+00:00' WHERE id = 2;");
@@ -822,14 +887,16 @@ namespace
 
             db.executeSql("CREATE TABLE duplicates (occurred DATETIMEOFFSET);");
             db.executeSql("INSERT INTO duplicates VALUES ('1970-01-01 00:00:00+00:00'), ('1970-01-01 01:00:00+01:00');");
-            requireQueryError([&] { db.executeSql("CREATE UNIQUE INDEX duplicate_instants ON duplicates (occurred);"); },
+            requireQueryError([&]
+                              { db.executeSql("CREATE UNIQUE INDEX duplicate_instants ON duplicates (occurred);"); },
                               "Bulk-loaded index accepted duplicate instants", QueryErrorCode::Constraint);
             require(!std::filesystem::exists(root / "indexes/duplicate_instants.index"), "Rejected timestamp index left a file");
         }
         index_test::Tree tree(root, "timestamps", true);
         require(tree.entries.size() == 4, "Timestamp index was not maintained after rejected insert, UPDATE, and DELETE");
         require(std::holds_alternative<std::monostate>(tree.entries[0].key.values[0]) &&
-                    std::holds_alternative<std::monostate>(tree.entries[1].key.values[0]), "NULL timestamp index order is incorrect");
+                    std::holds_alternative<std::monostate>(tree.entries[1].key.values[0]),
+                "NULL timestamp index order is incorrect");
         requireDateTimeOffset(tree.entries[2].key.values[0], -1, 0, "Timestamp index lost updated negative milliseconds");
         requireDateTimeOffset(tree.entries[3].key.values[0], 1000, -330, "Timestamp index lost its display offset");
         tree.verifyRouting();
@@ -846,16 +913,11 @@ namespace
 int main(int argc, char **argv)
 {
     const std::map<std::string, void (*)()> tests{
-        {"conversion", testConversion}, {"parser", testParser}, {"binding", testBinding}, {"evaluator", testEvaluator},
-        {"storage", testStorage}, {"sql", testSql}, {"defaults", testDefaultsAndConstraints}, {"indexes", testIndexes},
-        {"offset_conversion", testOffsetConversion}, {"offset_parser", testOffsetParser},
-        {"offset_binding", testOffsetBinding}, {"offset_evaluator", testOffsetEvaluator},
-        {"offset_storage", testOffsetStorage}, {"offset_sql", testOffsetSql},
-        {"offset_defaults", testOffsetDefaultsAndConstraints}, {"offset_indexes", testOffsetIndexes},
-        {"cross_binding", testCrossTypeBinding}, {"cross_evaluator", testCrossTypeEvaluator}, {"cross_sql", testCrossTypeSql}};
+        {"conversion", testConversion}, {"parser", testParser}, {"binding", testBinding}, {"evaluator", testEvaluator}, {"storage", testStorage}, {"sql", testSql}, {"defaults", testDefaultsAndConstraints}, {"indexes", testIndexes}, {"offset_conversion", testOffsetConversion}, {"offset_parser", testOffsetParser}, {"offset_binding", testOffsetBinding}, {"offset_evaluator", testOffsetEvaluator}, {"offset_storage", testOffsetStorage}, {"offset_sql", testOffsetSql}, {"offset_defaults", testOffsetDefaultsAndConstraints}, {"offset_indexes", testOffsetIndexes}, {"cross_binding", testCrossTypeBinding}, {"cross_evaluator", testCrossTypeEvaluator}, {"cross_sql", testCrossTypeSql}};
     try
     {
-        if (argc != 2) throw std::runtime_error("Pass one date test group");
+        if (argc != 2)
+            throw std::runtime_error("Pass one date test group");
         tests.at(argv[1])();
     }
     catch (const std::exception &error)
