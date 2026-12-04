@@ -101,6 +101,7 @@ namespace
         std::unique_ptr<BoundFunctionCall> function;
         Value value;
         std::int64_t count{0};
+        std::unordered_set<Value, ValueHash, ValueEqual> seen{};
     };
     bool sameBoundExpr(const BoundExpr &a, const BoundExpr &b)
     {
@@ -396,6 +397,11 @@ namespace
             {
                 return;
             }
+            if (aggregate.function->distinct &&
+                !aggregate.seen.insert(value).second)
+            {
+                return;
+            }
             if (aggregate.function->id == FunctionId::Sum)
             {
                 aggregate.value = addToSum(aggregate.value, value);
@@ -597,23 +603,29 @@ namespace
                           return false;
                       });
         }
-
-        // 3. Project the sorted groups.
         std::vector<ResultRow> result;
         result.reserve(aggregateRows.size());
-
-        for (const auto &aggregateRow : aggregateRows)
+        // 3. Project the sorted groups.
         {
-            ResultRow resultRow;
-            resultRow.values.reserve(projections.size());
-
-            for (const auto &projection : projections)
+            std::unordered_set<RowView, RowHash, RowEqual> seen{};
+            for (const auto &aggregateRow : aggregateRows)
             {
-                resultRow.values.push_back(
-                    evaluateValue(*projection, aggregateRow));
-            }
+                ResultRow resultRow;
+                resultRow.values.reserve(projections.size());
 
-            result.push_back(std::move(resultRow));
+                for (const auto &projection : projections)
+                {
+                    resultRow.values.push_back(
+                        evaluateValue(*projection, aggregateRow));
+                }
+                if (select.distinct &&
+                    !seen.insert(RowView{resultRow.values}).second)
+                {
+                    continue;
+                }
+
+                result.push_back(std::move(resultRow));
+            }
         }
         if (select.offset.has_value())
         {
@@ -634,10 +646,12 @@ namespace
     }
 }
 
-std::pair<std::vector<Row>, std::size_t> SelectExecutor::executeTableRef(
+std::pair<std::vector<Row>, std::size_t>
+SelectExecutor::executeTableRef(
     const BoundTableRef &tableRef,
     StorageEngine &storageEngine) const
 {
+
     return std::visit(
         [&](const auto &join) -> std::pair<std::vector<Row>, std::size_t>
         {
@@ -652,6 +666,7 @@ std::pair<std::vector<Row>, std::size_t> SelectExecutor::executeTableRef(
 
                 while (auto row = cursor.next())
                 {
+
                     result.push_back(*row);
                 }
                 return {std::move(result), columnCount};
@@ -740,7 +755,6 @@ QueryResult SelectExecutor::execute(
     {
         throw QueryException(QueryErrorCode::Validation, "Aggregate functions are not supported in WHERE");
     }
-    auto [rows, columnCount] = executeTableRef(*select.from, storageEngine);
 
     QueryResult result{
         .columns = {},
@@ -751,6 +765,7 @@ QueryResult SelectExecutor::execute(
     result.columns.reserve(select.projections.size());
 
     bool hasAggregate{false};
+
     for (const BoundSelectItem &projection : select.projections)
     {
         hasAggregate = hasAggregate || containsAggregate(*projection.expr);
@@ -758,6 +773,8 @@ QueryResult SelectExecutor::execute(
         result.columns.push_back({projection.outputName,
                                   projection.expr->type()});
     }
+
+    auto [rows, columnCount] = executeTableRef(*select.from, storageEngine);
 
     if (hasAggregate || !select.groupBy.empty() || select.having)
     {
@@ -783,35 +800,66 @@ QueryResult SelectExecutor::execute(
 
                 return false; });
     }
-
-    if (select.offset.has_value())
+    if (!select.distinct && select.offset)
     {
-        auto count = std::min(
+        const auto count = std::min(
             static_cast<std::size_t>(*select.offset),
             rows.size());
 
-        rows.erase(rows.begin(), rows.begin() + count);
+        rows.erase(
+            rows.begin(),
+            rows.begin() + count);
     }
 
-    if (select.limit &&
+    if (!select.distinct && select.limit &&
         std::cmp_less(*select.limit, rows.size()))
     {
         rows.resize(static_cast<std::size_t>(*select.limit));
     }
 
-    for (const auto &row : rows)
     {
+        std::unordered_set<RowView, RowHash, RowEqual> seen{};
 
-        ResultRow resultRow;
-        resultRow.values.reserve(select.projections.size());
-
-        for (const BoundSelectItem &projection : select.projections)
+        for (const auto &row : rows)
         {
-            resultRow.values.push_back(
-                evaluateValue(*projection.expr, row));
-        }
+            ResultRow resultRow;
+            resultRow.values.reserve(select.projections.size());
 
-        result.rows.push_back(std::move(resultRow));
+            for (const BoundSelectItem &projection : select.projections)
+            {
+                resultRow.values.push_back(
+                    evaluateValue(*projection.expr, row));
+            }
+
+            if (select.distinct &&
+                !seen.insert(RowView{resultRow.values}).second)
+            {
+                continue;
+            }
+
+            result.rows.push_back(std::move(resultRow));
+        }
+    } // seen is destroyed here
+    if (!select.distinct)
+    {
+        return result;
+    }
+
+    if (select.offset)
+    {
+        const auto count = std::min(
+            static_cast<std::size_t>(*select.offset),
+            result.rows.size());
+
+        result.rows.erase(
+            result.rows.begin(),
+            result.rows.begin() + count);
+    }
+
+    if (select.limit &&
+        std::cmp_less(*select.limit, result.rows.size()))
+    {
+        result.rows.resize(static_cast<std::size_t>(*select.limit));
     }
 
     return result;

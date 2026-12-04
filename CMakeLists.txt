@@ -155,7 +155,7 @@ if(BUILD_TESTING)
     add_executable(db_function_test tests/db_function_test.cpp)
     db_configure_target(db_function_test PRIVATE)
     target_link_libraries(db_function_test PRIVATE db_core)
-    foreach(function_group text numeric aggregate validation)
+    foreach(function_group text numeric aggregate distinct validation)
         add_test(NAME db_function_${function_group}_test
             COMMAND db_function_test ${function_group})
     endforeach()

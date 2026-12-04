@@ -207,7 +207,7 @@ All implementation files listed above are under [src/](src/).
 
 ## Current limitations
 
-- The SQL dialect currently lacks `DISTINCT`, subqueries, views, triggers, and user-managed `BEGIN`/`COMMIT` transactions.
+- The SQL dialect currently lacks subqueries, views, triggers, and user-managed `BEGIN`/`COMMIT` transactions.
 - Recovery operates at statement boundaries; there is no concurrent transaction or MVCC implementation.
 - Query results and several intermediate operations are materialized in memory. Joins use nested loops.
 - A stored row must fit on one data page, including its overhead; oversized rows are rejected.

@@ -191,7 +191,7 @@ bool Lexer::isOperatorStart(char c) const
 
 bool Lexer::isKeyword(const std::string &word) const
 {
-    static constexpr std::array<std::string_view, 55> keyWordArray{"SELECT",
+    static constexpr std::array<std::string_view, 56> keyWordArray{"SELECT",
                                                                    "AS",
                                                                    "FROM",
                                                                    "WHERE",
@@ -245,7 +245,8 @@ bool Lexer::isKeyword(const std::string &word) const
                                                                    "ALTER",
                                                                    "RENAME",
                                                                    "TO",
-                                                                   "OR"};
+                                                                   "OR",
+                                                                   "DISTINCT"};
 
     return isDataTypeKeyword(word) || std::ranges::contains(keyWordArray, word);
 }

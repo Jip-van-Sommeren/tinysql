@@ -81,12 +81,14 @@ struct FunctionCallExpr : Expr
 {
     std::string name;
     std::vector<std::unique_ptr<Expr>> arguments;
-    bool starArgument = false; // Indicates if the function call has a star argument (e.g., COUNT(*))
+    bool starArgument{false}; // Indicates if the function call has a star argument (e.g., COUNT(*))
+    bool distinct{false};     // Indicates if the function call has a DISTINCT modifier (e.g., COUNT(DISTINCT column))
 
     explicit FunctionCallExpr(
         std::string name,
         std::vector<std::unique_ptr<Expr>> arguments,
-        bool starArgument = false);
+        bool starArgument = false,
+        bool distinct = false);
 };
 
 struct BooleanExpr : Expr
@@ -398,6 +400,7 @@ struct TableRef
 
 struct SelectStatement
 {
+    bool distinct{false};
     std::vector<std::unique_ptr<SelectItem>> selectList;
     std::unique_ptr<TableRef> from;
     std::unique_ptr<Expr> where;
@@ -408,6 +411,7 @@ struct SelectStatement
     std::unique_ptr<Expr> offset;
 
     SelectStatement(
+        bool distinct,
         std::vector<std::unique_ptr<SelectItem>> selectList,
         std::unique_ptr<TableRef> from,
         std::unique_ptr<Expr> where,

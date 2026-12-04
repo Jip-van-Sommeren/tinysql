@@ -344,6 +344,7 @@ struct BoundOrderByItem
 struct BoundSelect
 {
     // std::string tableName;
+    bool distinct = false;
 
     std::vector<BoundSelectItem> projections;
 

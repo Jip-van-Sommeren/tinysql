@@ -236,6 +236,41 @@ namespace
                                 {"SELECT grp FROM samples GROUP BY grp HAVING AVG(number) IS NULL;", {{3}}}});
     }
 
+    void testDistinct(Database &database)
+    {
+        database.executeSql("CREATE TABLE readings (amount DECIMAL, observed DATETIMEOFFSET);");
+        database.executeSql("INSERT INTO readings VALUES "
+                            "(1.0, DATETIMEOFFSET '1970-01-01 01:00:00+01:00'), "
+                            "(1.00, DATETIMEOFFSET '1970-01-01 00:00:00+00:00');");
+        checkQueries(database, {
+            {"SELECT DISTINCT * FROM readings;", {{DecimalValue{1, 0}, DateTimeOffsetValue{0, 0}}}},
+            {"SELECT DISTINCT number FROM samples ORDER BY number NULLS FIRST;",
+             {{null}, {-5}, {8}}},
+            {"SELECT DISTINCT grp, number FROM samples ORDER BY grp, number NULLS FIRST;",
+             {{1, null}, {1, -5}, {1, 8}, {2, 8}, {3, null}}},
+            {"SELECT DISTINCT LOWER(label) AS folded FROM samples WHERE label IS NOT NULL "
+             "ORDER BY folded LIMIT 1 OFFSET 2;", {{std::string{"beta"}}}},
+            {"SELECT DISTINCT * FROM empty_samples;", {}},
+            {"SELECT COUNT(number), COUNT(DISTINCT number), SUM(DISTINCT number), AVG(DISTINCT number) "
+             "FROM samples;", {{int64_t{3}, int64_t{2}, int64_t{3}, 1.5}}},
+            {"SELECT COUNT(DISTINCT number), SUM(DISTINCT number) FROM samples WHERE grp = 3;",
+             {{int64_t{0}, null}}},
+            {"SELECT grp, COUNT(DISTINCT grp), SUM(DISTINCT number) FROM samples "
+             "GROUP BY grp HAVING COUNT(DISTINCT number) > 0 ORDER BY grp;",
+             {{1, int64_t{1}, int64_t{3}}, {2, int64_t{1}, int64_t{8}}}},
+            {"SELECT DISTINCT MAX(number) AS highest FROM samples GROUP BY grp "
+             "ORDER BY highest DESC NULLS LAST LIMIT 1 OFFSET 1;", {{null}}},
+            {"SELECT 1 / (id - 2) FROM samples ORDER BY id LIMIT 1;", {{-1}}}
+        });
+        check("DISTINCT aggregate column name", [&] {
+            const auto result = database.executeSql("SELECT COUNT(number), COUNT(DISTINCT number) FROM samples;");
+            require(result.columns.at(0).name == "COUNT(number)" &&
+                    result.columns.at(1).name == "COUNT(DISTINCT number)", "Incorrect aggregate column names");
+        });
+        checkRejection(database, "SELECT COUNT(DISTINCT *) FROM samples;", QueryErrorCode::Validation);
+        checkRejection(database, "SELECT ABS(DISTINCT number) FROM samples;", QueryErrorCode::Validation);
+    }
+
     void testValidation(Database &database)
     {
         for (const std::string name : {"COUNT", "SUM", "AVG", "MIN", "MAX", "ABS", "ROUND", "LOWER", "UPPER"})
@@ -279,7 +314,7 @@ try
 {
     const std::string group = argc == 1 ? "all" : argv[1];
     require(argc <= 2 && (group == "all" || group == "text" || group == "numeric" ||
-                          group == "aggregate" || group == "validation"),
+                          group == "aggregate" || group == "distinct" || group == "validation"),
             "Unknown test group");
     TestDirectory directory{"db-functions"};
     auto database = Database::create(directory.path / "db", "functions");
@@ -299,6 +334,8 @@ try
         testNumeric(database);
     if (group == "all" || group == "aggregate")
         testAggregates(database);
+    if (group == "all" || group == "distinct")
+        testDistinct(database);
     if (group == "all" || group == "validation")
         testValidation(database);
     std::cout << group << ": " << checks << " checks, " << failures << " failures\n";

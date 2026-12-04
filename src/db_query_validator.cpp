@@ -563,6 +563,10 @@ namespace
         if (const auto *function = dynamic_cast<const FunctionCallExpr *>(&expr))
         {
             std::string result = upper(function->name) + "(";
+            if (function->distinct)
+            {
+                result += "DISTINCT ";
+            }
             if (function->starArgument)
             {
                 result += "*";
@@ -1084,7 +1088,7 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
     {
         throw QueryException(QueryErrorCode::Validation, "SELECT requires a FROM clause");
     }
-
+    auto distinct = statement.distinct;
     auto tableRef = bindTableRef(*statement.from);
     std::unique_ptr<BoundExpr> where;
 
@@ -1246,6 +1250,7 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
     }
 
     return BoundSelect{
+        .distinct = distinct,
         .projections = std::move(projections),
         .from = std::make_unique<BoundTableRef>(std::move(tableRef)),
 
@@ -2198,6 +2203,16 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
             throw QueryException(QueryErrorCode::Validation, "Aggregate functions are not allowed in this expression");
         }
 
+        if (category == FunctionCategory::Aggregate && functionCall->starArgument && functionCall->distinct)
+        {
+            throw QueryException(QueryErrorCode::Validation, "DISTINCT is not allowed with '*' in aggregate functions");
+        }
+
+        if (category == FunctionCategory::Scalar && functionCall->distinct)
+        {
+            throw QueryException(QueryErrorCode::Validation, "DISTINCT is not allowed in scalar functions");
+        }
+
         if (functionCall->starArgument && *id != FunctionId::Count)
         {
             throw QueryException(QueryErrorCode::Validation, "Only COUNT accepts '*' as an argument");
@@ -2326,6 +2341,7 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
             std::move(boundList),
             resultType);
         boundFunction->starArgument = functionCall->starArgument;
+        boundFunction->distinct = functionCall->distinct;
         return boundFunction;
     }
 

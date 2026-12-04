@@ -163,11 +163,12 @@ std::ostream &operator<<(std::ostream &stream, const DateTimeOffsetValue &value)
 FunctionCallExpr::FunctionCallExpr(
     std::string name,
     std::vector<std::unique_ptr<Expr>> arguments,
-    bool starArgument)
+    bool starArgument, bool distinct)
     : Expr(ExprKind::FunctionCall),
       name(std::move(name)),
       arguments(std::move(arguments)),
-      starArgument(starArgument) {}
+      starArgument(starArgument),
+      distinct(distinct) {}
 
 BinaryExpr::BinaryExpr(
     BinaryOperator op,
@@ -222,6 +223,7 @@ JoinTableRef::JoinTableRef(
       condition(std::move(condition)) {}
 
 SelectStatement::SelectStatement(
+    bool distinct,
     std::vector<std::unique_ptr<SelectItem>> selectList,
     std::unique_ptr<TableRef> from,
     std::unique_ptr<Expr> where,
@@ -232,7 +234,8 @@ SelectStatement::SelectStatement(
     std::unique_ptr<Expr> offset
 
     )
-    : selectList(std::move(selectList)),
+    : distinct(distinct),
+      selectList(std::move(selectList)),
       from(std::move(from)),
       where(std::move(where)),
       groupBy(std::move(groupBy)),
@@ -1084,7 +1087,11 @@ std::unique_ptr<Expr> Parser::parseBigIntLiteral()
 SelectStatement Parser::parseSelectStatement()
 {
     expectKeyword("SELECT");
-
+    bool distinct{false};
+    if (matchKeyword("DISTINCT"))
+    {
+        distinct = true;
+    }
     auto selectList = parseSelectList();
     auto from = parseOptionalFrom();
     auto where = parseOptionalWhere();
@@ -1096,6 +1103,7 @@ SelectStatement Parser::parseSelectStatement()
     finishStatement();
 
     return SelectStatement{
+        std::move(distinct),
         std::move(selectList),
         std::make_unique<TableRef>(std::move(from)),
         std::move(where),
@@ -1324,13 +1332,19 @@ std::unique_ptr<Expr> Parser::parseIdentifierExpr()
     Token name = expect(TokenType::Identifier);
     if (match(TokenType::LeftParen))
     {
+        auto distinct{false};
+        if (matchKeyword("DISTINCT"))
+        {
+            distinct = true;
+        }
         if (matchStar())
         {
             expect(TokenType::RightParen);
             return std::make_unique<FunctionCallExpr>(
                 std::move(name.text),
                 std::vector<std::unique_ptr<Expr>>{},
-                true);
+                true,
+                distinct);
         }
         std::vector<std::unique_ptr<Expr>> args;
         while (!match(TokenType::RightParen))
@@ -1339,7 +1353,7 @@ std::unique_ptr<Expr> Parser::parseIdentifierExpr()
             match(TokenType::Comma);
         }
 
-        return std::make_unique<FunctionCallExpr>(std::move(name.text), std::move(args));
+        return std::make_unique<FunctionCallExpr>(std::move(name.text), std::move(args), false, distinct);
     }
     std::vector<std::string> parts;
     parts.push_back(std::move(name.text));

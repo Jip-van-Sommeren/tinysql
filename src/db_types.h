@@ -227,6 +227,7 @@ struct BoundFunctionCall final : BoundExpr
             std::move(clonedArguments),
             type());
         result->starArgument = starArgument;
+        result->distinct = distinct;
         return result;
     }
 
@@ -234,6 +235,7 @@ struct BoundFunctionCall final : BoundExpr
     FunctionCategory category;
     std::vector<std::unique_ptr<BoundExpr>> arguments;
     bool starArgument = false; // Indicates if the function call has a star argument (e.g., COUNT(*))
+    bool distinct = false;     // Indicates if the function call has a DISTINCT modifier (e.g., COUNT(DISTINCT column))
 };
 
 struct BoundBinaryExpr final : BoundExpr
