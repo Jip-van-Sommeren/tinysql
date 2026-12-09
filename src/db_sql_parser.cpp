@@ -1086,6 +1086,21 @@ std::unique_ptr<Expr> Parser::parseBigIntLiteral()
 
 SelectStatement Parser::parseSelectStatement()
 {
+    auto select = parseSelectBody();
+    finishStatement();
+    return select;
+}
+
+SelectStatement Parser::parseSubquery()
+{
+    expect(TokenType::LeftParen);
+    auto select = parseSelectBody();
+    expect(TokenType::RightParen);
+    return select;
+}
+
+SelectStatement Parser::parseSelectBody()
+{
     expectKeyword("SELECT");
     bool distinct{false};
     if (matchKeyword("DISTINCT"))
@@ -1100,7 +1115,6 @@ SelectStatement Parser::parseSelectStatement()
     auto orderBy = parseOptionalOrderBy();
     auto limit = parseOptionalLimit();
     auto offset = parseOptionalOffset();
-    finishStatement();
 
     return SelectStatement{
         std::move(distinct),
@@ -1314,6 +1328,7 @@ std::unique_ptr<Expr> Parser::parseOptionalWhere()
 {
     if (matchKeyword("WHERE"))
     {
+
         return parseExpression();
     }
 
@@ -1535,8 +1550,14 @@ TableRef Parser::parseRequiredFrom()
     return parseTableRef();
 }
 
-TableRef Parser::parseNamedTableRef()
+TableRef Parser::parseTableFactor()
 {
+    if (check(TokenType::LeftParen))
+    {
+        auto query = parseSubquery();
+        expectKeyword("AS");
+        return TableRef{.value = DerivedTableRef{std::move(query), expect(TokenType::Identifier).text}};
+    }
     Token name = expect(TokenType::Identifier);
     if (matchKeyword("AS"))
     {
@@ -1548,7 +1569,7 @@ TableRef Parser::parseNamedTableRef()
 
 TableRef Parser::parseTableRef()
 {
-    auto left = parseNamedTableRef();
+    auto left = parseTableFactor();
 
     while (checkKeyword("JOIN") ||
            checkKeyword("INNER") ||
@@ -1558,7 +1579,7 @@ TableRef Parser::parseTableRef()
            checkKeyword("CROSS"))
     {
         JoinType type = parseJoinType();
-        auto right = parseNamedTableRef();
+        auto right = parseTableFactor();
 
         std::unique_ptr<Expr> condition;
         if (type != JoinType::Cross)
@@ -1732,6 +1753,14 @@ UnaryOperator Parser::parseUnaryOp()
 
 std::unique_ptr<Expr> Parser::parsePrimary()
 {
+    if (matchKeyword("EXISTS"))
+    {
+        return std::make_unique<ExistsSubqueryExpr>(parseSubquery());
+    }
+    if (check(TokenType::LeftParen) && checkKeyword("SELECT", 1))
+    {
+        return std::make_unique<ScalarSubqueryExpr>(parseSubquery());
+    }
     if (match(TokenType::LeftParen))
     {
         auto expr = parseExpression();
@@ -1882,6 +1911,12 @@ std::unique_ptr<Expr> Parser::parseComparison()
                 op,
                 std::move(left),
                 std::move(right));
+            continue;
+        }
+
+        if (matchKeyword("IN"))
+        {
+            left = std::make_unique<InSubqueryExpr>(std::move(left), parseSubquery());
             continue;
         }
 

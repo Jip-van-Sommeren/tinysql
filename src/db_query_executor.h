@@ -7,10 +7,11 @@
 #include <functional>
 #include <type_traits>
 #include <unordered_set>
+#include <unordered_map>
 #include <cmath>
 #include <cstdint>
 
-struct BoundSelect;
+class SelectExecutor;
 class Table;
 class StorageEngine;
 
@@ -132,13 +133,25 @@ struct RowEqual
     }
 };
 
+using SubqueryResult = std::variant<Value, std::vector<Value>>;
+using SubqueryCache = std::unordered_map<const BoundSelect *, SubqueryResult>;
+
+struct EvaluationContext;
+
+struct SubqueryContext
+{
+    const SelectExecutor &executor;
+    StorageEngine &storage;
+    SubqueryCache cache;
+};
+
 class SelectExecutor
 {
 public:
-    QueryResult execute(const BoundSelect &select, StorageEngine &storageEngine) const;
+    QueryResult execute(const BoundSelect &select, StorageEngine &storageEngine, const EvaluationContext *outerFrame = nullptr) const;
     std::pair<std::vector<Row>, size_t> executeTableRef(
         const BoundTableRef &tableRef,
-        StorageEngine &storageEngine) const;
+        StorageEngine &storageEngine, SubqueryContext *context = nullptr, const EvaluationContext *outerFrame = nullptr) const;
 };
 
 class QueryExecutor final

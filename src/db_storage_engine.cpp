@@ -9,6 +9,7 @@
 #include "db_expression_evaluator.h"
 #include "db_page_factory.h"
 
+#include <bit>
 #include <filesystem>
 #include <format>
 #include <stdexcept>
@@ -78,7 +79,7 @@ namespace
     {
         return static_cast<std::uint32_t>(
             crc32_z(0,
-                    reinterpret_cast<const Bytef *>(bytes.data()),
+                    std::bit_cast<const Bytef *>(bytes.data()),
                     bytes.size()));
     }
     // hardcoded for now

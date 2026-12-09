@@ -2,6 +2,7 @@
 
 #include "db_journal_file.h"
 
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <span>
@@ -55,7 +56,7 @@ namespace journal_test
     inline std::uint32_t crc(std::span<const std::byte> bytes)
     {
         return static_cast<std::uint32_t>(crc32_z(
-            0, reinterpret_cast<const Bytef *>(bytes.data()), bytes.size()));
+            0, std::bit_cast<const Bytef *>(bytes.data()), bytes.size()));
     }
 
     inline JournalHeader header()

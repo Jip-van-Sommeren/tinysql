@@ -21,10 +21,14 @@
 namespace
 {
 
-    int compare(const Row &a, const Row &b, const BoundOrderByItem &term)
+    int compare(const Row &a, const Row &b, const BoundOrderByItem &term, const EvaluationContext *frame, SubqueryContext *context,
+                const std::vector<std::unique_ptr<BoundExpr>> *groupKeys = nullptr)
     {
-        const Value left = evaluateValue(*term.expr, a);
-        const Value right = evaluateValue(*term.expr, b);
+        const auto leftEvaluateContext = EvaluationContext{a, frame, groupKeys};
+        const auto rightEvaluateContext = EvaluationContext{b, frame, groupKeys};
+
+        const Value left = evaluateValue(*term.expr, leftEvaluateContext, context);
+        const Value right = evaluateValue(*term.expr, rightEvaluateContext, context);
 
         const bool descending = term.colOrdering == ColumnOrdering::Desc;
 
@@ -88,6 +92,10 @@ namespace
             return containsAggregate(
                 *static_cast<const BoundIsNullExpr &>(expr).operand);
 
+        case BoundExprKind::InSubquery:
+            return containsAggregate(*static_cast<const BoundInSubqueryExpr &>(expr).operand);
+        case BoundExprKind::ScalarSubquery:
+        case BoundExprKind::ExistsSubquery:
         case BoundExprKind::Literal:
         case BoundExprKind::ColumnReference:
             return false;
@@ -120,7 +128,7 @@ namespace
         {
             const auto &colA = static_cast<const BoundColumnExpr &>(a);
             const auto &colB = static_cast<const BoundColumnExpr &>(b);
-            return colA.columnIndex == colB.columnIndex;
+            return colA.scopeDepth == colB.scopeDepth && colA.columnIndex == colB.columnIndex;
         }
 
         case BoundExprKind::Literal:
@@ -259,9 +267,31 @@ namespace
             return;
 
         case BoundExprKind::ColumnReference:
-
+            if (static_cast<const BoundColumnExpr &>(*expr).scopeDepth > 0)
+                return;
             throw QueryException(QueryErrorCode::Validation, "Column reference outside an aggregate requires GROUP BY");
 
+        case BoundExprKind::InSubquery:
+        case BoundExprKind::ScalarSubquery:
+        case BoundExprKind::ExistsSubquery:
+        {
+            const BoundSelect *query;
+            if (expr->kind() == BoundExprKind::InSubquery)
+            {
+                auto &in = static_cast<BoundInSubqueryExpr &>(*expr);
+                prepareAggregateProjection(in.operand, aggregates, groupKeys);
+                query = in.query.get();
+            }
+            else if (expr->kind() == BoundExprKind::ScalarSubquery)
+                query = static_cast<const BoundScalarSubqueryExpr &>(*expr).query.get();
+            else
+                query = static_cast<const BoundExistsSubqueryExpr &>(*expr).query.get();
+
+            for (const auto &[depth, column] : query->outerColumns)
+                if (depth == 1)
+                    groupedColumnIndex(groupKeys, column);
+            return;
+        }
         case BoundExprKind::Literal:
             return;
         }
@@ -387,12 +417,12 @@ namespace
             value);
     }
 
-    void accumulateAggregate(AggregateState &aggregate, const Row &row)
+    void accumulateAggregate(AggregateState &aggregate, const EvaluationContext &evaluateContext, SubqueryContext *context)
     {
 
         if (!aggregate.function->starArgument)
         {
-            Value value = evaluateValue(*aggregate.function->arguments[0], row);
+            Value value = evaluateValue(*aggregate.function->arguments[0], evaluateContext, context);
             if (std::holds_alternative<std::monostate>(value))
             {
                 return;
@@ -450,11 +480,12 @@ namespace
             std::get<std::int64_t>(aggregate.value), 1);
     }
 
-    std::vector<ResultRow> evaluateAggregates(const BoundSelect &select, const std::vector<Row> &rows)
+    std::vector<ResultRow> evaluateAggregates(const BoundSelect &select, const std::vector<Row> &rows, const EvaluationContext *frame = nullptr, SubqueryContext *context = nullptr)
     {
         std::vector<AggregateState> aggregates;
         std::vector<std::unique_ptr<BoundExpr>> projections;
         projections.reserve(select.projections.size());
+
         for (const BoundSelectItem &projection : select.projections)
         {
             auto expr = projection.expr->clone();
@@ -491,7 +522,8 @@ namespace
 
         for (const auto &row : rows)
         {
-            if (select.where && !evaluatePredicate(*select.where, row))
+            const auto evaluateContext = EvaluationContext{row, frame};
+            if (select.where && !evaluatePredicate(*select.where, evaluateContext, context))
             {
                 continue;
             }
@@ -499,7 +531,7 @@ namespace
             {
                 for (AggregateState &aggregate : aggregates)
                 {
-                    accumulateAggregate(aggregate, row);
+                    accumulateAggregate(aggregate, evaluateContext, context);
                 }
                 continue;
             }
@@ -508,8 +540,7 @@ namespace
 
             for (const auto &groupByExpr : select.groupBy)
             {
-
-                auto keyValue = evaluateValue(*groupByExpr, row);
+                auto keyValue = evaluateValue(*groupByExpr, evaluateContext, context);
                 groupKey.push_back(keyValue);
             }
             if (!groupAggregates.contains(groupKey))
@@ -527,7 +558,7 @@ namespace
             }
             for (AggregateState &aggregate : groupAggregates[groupKey])
             {
-                accumulateAggregate(aggregate, row);
+                accumulateAggregate(aggregate, evaluateContext, context);
             }
         }
 
@@ -541,8 +572,9 @@ namespace
                 aggregateRow.values.push_back(std::move(finalizeAggregate(aggregate)));
             }
             // aggregateRows.push_back(std::move(aggregateRow));
+            const auto evaluateContext = EvaluationContext{aggregateRow, frame, &select.groupBy};
             if (preparedHaving &&
-                !evaluatePredicate(*preparedHaving, aggregateRow))
+                !evaluatePredicate(*preparedHaving, evaluateContext, context))
             {
 
                 return {};
@@ -552,7 +584,7 @@ namespace
             result.values.reserve(projections.size());
             for (const auto &projection : projections)
             {
-                result.values.push_back(evaluateValue(*projection, aggregateRow));
+                result.values.push_back(evaluateValue(*projection, evaluateContext, context));
             }
             if (select.offset && select.offset.value() > 0)
             {
@@ -583,7 +615,9 @@ namespace
         if (preparedHaving)
         {
             std::erase_if(aggregateRows, [&](const Row &row)
-                          { return !evaluatePredicate(*preparedHaving, row); });
+                          {
+                            const auto evaluateContext = EvaluationContext{row, frame, &select.groupBy};
+                            return !evaluatePredicate(*preparedHaving, evaluateContext, context); });
         }
 
         // 2. Sort the surviving groups.
@@ -594,7 +628,7 @@ namespace
                       {
                           for (const auto &term : preparedOrderBy)
                           {
-                              const int cmp = compare(a, b, term);
+                              const int cmp = compare(a, b, term, frame, context, &select.groupBy);
 
                               if (cmp != 0)
                                   return cmp < 0;
@@ -613,10 +647,11 @@ namespace
                 ResultRow resultRow;
                 resultRow.values.reserve(projections.size());
 
+                const EvaluationContext evaluateContext{aggregateRow, frame, &select.groupBy};
                 for (const auto &projection : projections)
                 {
                     resultRow.values.push_back(
-                        evaluateValue(*projection, aggregateRow));
+                        evaluateValue(*projection, evaluateContext, context));
                 }
                 if (select.distinct &&
                     !seen.insert(RowView{resultRow.values}).second)
@@ -649,7 +684,7 @@ namespace
 std::pair<std::vector<Row>, std::size_t>
 SelectExecutor::executeTableRef(
     const BoundTableRef &tableRef,
-    StorageEngine &storageEngine) const
+    StorageEngine &storageEngine, SubqueryContext *context, const EvaluationContext *outerFrame) const
 {
 
     return std::visit(
@@ -671,14 +706,25 @@ SelectExecutor::executeTableRef(
                 }
                 return {std::move(result), columnCount};
             }
+            else if constexpr (std::is_same_v<T, BoundDerivedTableRef>)
+            {
+                auto result = execute(*join.query, storageEngine);
+
+                std::vector<Row> rows{};
+                rows.reserve(result.rows.size());
+                for (auto &row : result.rows)
+                    rows.push_back(Row{.values = std::move(row.values)});
+
+                return {std::move(rows), result.columns.size()};
+            }
             else if constexpr (std::is_same_v<T, BoundJoinTableRef>)
             {
 
                 auto [leftRows, leftColumnCount] =
-                    executeTableRef(*join.left, storageEngine);
+                    executeTableRef(*join.left, storageEngine, context, outerFrame);
 
                 auto [rightRows, rightColumnCount] =
-                    executeTableRef(*join.right, storageEngine);
+                    executeTableRef(*join.right, storageEngine, context, outerFrame);
 
                 std::vector<Row>
                     result;
@@ -695,9 +741,9 @@ SelectExecutor::executeTableRef(
                             combined.values.end(),
                             right.values.begin(),
                             right.values.end());
-
+                        const auto evaluateContext = EvaluationContext{combined, outerFrame};
                         if (join.type == JoinType::Cross ||
-                            evaluatePredicate(*join.condition, combined))
+                            evaluatePredicate(*join.condition, evaluateContext, context))
                         {
                             matched = true;
                             rightMatched.at(i) = true;
@@ -748,7 +794,7 @@ SelectExecutor::executeTableRef(
 
 QueryResult SelectExecutor::execute(
     const BoundSelect &select,
-    StorageEngine &storageEngine) const
+    StorageEngine &storageEngine, const EvaluationContext *outerFrame) const
 {
 
     if (select.where && containsAggregate(*select.where))
@@ -773,18 +819,18 @@ QueryResult SelectExecutor::execute(
         result.columns.push_back({projection.outputName,
                                   projection.expr->type()});
     }
+    SubqueryContext context{(*this), storageEngine, {}};
 
-    auto [rows, columnCount] = executeTableRef(*select.from, storageEngine);
+    auto [rows, columnCount] = executeTableRef(*select.from, storageEngine, &context, outerFrame);
 
     if (hasAggregate || !select.groupBy.empty() || select.having)
     {
-        result.rows = evaluateAggregates(select, rows);
+        result.rows = evaluateAggregates(select, rows, outerFrame, &context);
         return result;
     }
-
     if (select.where)
         std::erase_if(rows, [&](const Row &row)
-                      { return !evaluatePredicate(*select.where, row); });
+                      { return !evaluatePredicate(*select.where, EvaluationContext{row, outerFrame}, &context); });
 
     if (!select.orderBy.empty())
     {
@@ -792,7 +838,7 @@ QueryResult SelectExecutor::execute(
                   {
                     for (const auto &term : select.orderBy)
                     {
-                        const int cmp = compare(a, b, *term);
+                        const int cmp = compare(a, b, *term, outerFrame, &context);
 
                         if (cmp != 0)
                             return cmp < 0;
@@ -825,10 +871,11 @@ QueryResult SelectExecutor::execute(
             ResultRow resultRow;
             resultRow.values.reserve(select.projections.size());
 
+            const EvaluationContext evalContext{row, outerFrame};
             for (const BoundSelectItem &projection : select.projections)
             {
                 resultRow.values.push_back(
-                    evaluateValue(*projection.expr, row));
+                    evaluateValue(*projection.expr, evalContext, &context));
             }
 
             if (select.distinct &&

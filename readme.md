@@ -110,7 +110,7 @@ To reopen the database in another program or after the first handle has been des
 | Tables and indexes         | `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `DROP TABLE`, `DROP INDEX`, `TRUNCATE TABLE`                                 |
 | Constraints                | Named constraints, primary keys, unique keys, foreign keys, NOT NULL, defaults, CHECK expressions, and composite keys               |
 | Schema changes             | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, and `ADD CONSTRAINT ... CHECK`                                                         |
-| Result ordering and sizing | `ORDER BY`, `LIMIT`, and `OFFSET`                                                                                                   |
+| Result ordering and sizing | `ORDER BY`, `LIMIT`, `DISTINCT` and `OFFSET`                                                                                        |
 
 Primary-key and UNIQUE constraints create backing unique indexes. Indexes support incremental updates, ordered cursors, and bulk construction. SQL query execution currently scans tables rather than selecting indexes through a query optimizer.
 
@@ -207,7 +207,8 @@ All implementation files listed above are under [src/](src/).
 
 ## Current limitations
 
-- The SQL dialect currently lacks subqueries, views, triggers, and user-managed `BEGIN`/`COMMIT` transactions.
+- `SELECT` supports correlated scalar, `IN`, and `EXISTS` subqueries. Derived tables use an independent scope and require an alias.
+- The SQL dialect currently lacks lateral joins, views, triggers, and user-managed `BEGIN`/`COMMIT` transactions.
 - Recovery operates at statement boundaries; there is no concurrent transaction or MVCC implementation.
 - Query results and several intermediate operations are materialized in memory. Joins use nested loops.
 - A stored row must fit on one data page, including its overhead; oversized rows are rejected.

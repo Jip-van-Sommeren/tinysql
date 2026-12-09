@@ -3,6 +3,7 @@
 #include "db_read.h"
 #include "db_write.h"
 
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -35,7 +36,7 @@ namespace
     {
         return static_cast<std::uint32_t>(
             crc32_z(0,
-                    reinterpret_cast<const Bytef *>(bytes.data()),
+                    std::bit_cast<const Bytef *>(bytes.data()),
                     bytes.size()));
     }
 

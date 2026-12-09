@@ -21,7 +21,10 @@ enum class ExprKind : std::uint8_t
     Unary,
     IsNull,
     DataType,
-    ColumnDefinition
+    ColumnDefinition,
+    ScalarSubquery,
+    InSubquery,
+    ExistsSubquery
 };
 
 struct Expr
@@ -393,11 +396,6 @@ struct JoinTableRef
         JoinType type,
         std::unique_ptr<Expr> condition);
 };
-struct TableRef
-{
-    std::variant<NamedTableRef, JoinTableRef, EmptyTableRef> value;
-};
-
 struct SelectStatement
 {
     bool distinct{false};
@@ -422,6 +420,49 @@ struct SelectStatement
         std::unique_ptr<Expr> offset
 
     );
+};
+
+struct DerivedTableRef
+{
+    SelectStatement query;
+    std::string alias;
+};
+
+struct TableRef
+{
+    std::variant<NamedTableRef, JoinTableRef, EmptyTableRef, DerivedTableRef> value;
+};
+
+struct ScalarSubqueryExpr : Expr
+{
+    SelectStatement query;
+    explicit ScalarSubqueryExpr(SelectStatement query)
+        : Expr(ExprKind::ScalarSubquery),
+          query(std::move(query))
+    {
+    }
+};
+
+struct InSubqueryExpr : Expr
+{
+    SelectStatement query;
+    std::unique_ptr<Expr> operand;
+
+    InSubqueryExpr(std::unique_ptr<Expr> operand, SelectStatement query)
+        : Expr(ExprKind::InSubquery),
+          query(std::move(query)), operand(std::move(operand))
+    {
+    }
+};
+
+struct ExistsSubqueryExpr : Expr
+{
+    SelectStatement query;
+    explicit ExistsSubqueryExpr(SelectStatement query)
+        : Expr(ExprKind::ExistsSubquery),
+          query(std::move(query))
+    {
+    }
 };
 
 struct DeleteStatement
@@ -645,7 +686,9 @@ private:
     JoinType parseJoinType();
     TableRef parseOptionalFrom();
     TableRef parseRequiredFrom();
-    TableRef parseNamedTableRef();
+    SelectStatement parseSelectBody();
+    SelectStatement parseSubquery();
+    TableRef parseTableFactor();
     TableRef parseTableRef();
 
     std::unique_ptr<Expr> parseOptionalHaving();

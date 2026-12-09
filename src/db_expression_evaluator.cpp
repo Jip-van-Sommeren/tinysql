@@ -1,4 +1,5 @@
 #include "db_expression_evaluator.h"
+#include "db_query_executor.h"
 #include "db_query_exception.h"
 
 #include "db_decimal.h"
@@ -668,9 +669,9 @@ namespace
         }
     }
 
-    Value evaluateUnary(const BoundUnaryExpr &unary, const Row &row)
+    Value evaluateUnary(const BoundUnaryExpr &unary, const EvaluationContext &frame, SubqueryContext *context)
     {
-        Value operand = evaluateValue(*unary.operand, row);
+        Value operand = evaluateValue(*unary.operand, frame, context);
         if (unary.op == UnaryOperator::Not)
         {
             const SqlTruth truth = asSqlTruth(operand);
@@ -724,8 +725,51 @@ namespace
         }
     }
 }
+static const SubqueryResult &evaluateSubquery(const BoundSelect &query, BoundExprKind kind,
+                                              const EvaluationContext &frame, SubqueryContext *context)
+{
+    if (!context)
+        throw std::logic_error("Subquery context is required for subquery evaluation");
 
-Value evaluateValue(const BoundExpr &expr, const Row &row)
+    if (query.outerColumns.empty())
+    {
+        const auto cached = context->cache.find(&query);
+        if (cached != context->cache.end())
+            return cached->second;
+    }
+
+    auto result = context->executor.execute(query, context->storage, &frame);
+    SubqueryResult value;
+    if (kind == BoundExprKind::ExistsSubquery)
+        value = Value{!result.rows.empty()};
+    else if (kind == BoundExprKind::InSubquery)
+    {
+        auto &values = value.emplace<std::vector<Value>>();
+        values.reserve(result.rows.size());
+        for (auto &row : result.rows)
+            values.push_back(std::move(row.values.front()));
+    }
+    else
+    {
+        if (result.rows.size() > 1)
+            throw QueryException(QueryErrorCode::Validation, "Scalar subquery returned more than one row");
+        value = result.rows.empty() ? Value{std::monostate{}} : std::move(result.rows.front().values.front());
+    }
+    return context->cache.insert_or_assign(&query, std::move(value)).first->second;
+}
+
+std::size_t groupedColumnIndex(const std::vector<std::unique_ptr<BoundExpr>> &keys, ColumnId columnIndex)
+{
+    for (std::size_t i = 0; i < keys.size(); ++i)
+    {
+        const auto *key = dynamic_cast<const BoundColumnExpr *>(keys[i].get());
+        if (key && key->scopeDepth == 0 && key->columnIndex == columnIndex)
+            return i;
+    }
+    throw QueryException(QueryErrorCode::Validation, "Outer column requires GROUP BY");
+}
+
+Value evaluateValue(const BoundExpr &expr, const EvaluationContext &frame, SubqueryContext *context)
 {
     switch (expr.kind())
     {
@@ -735,12 +779,18 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
     case BoundExprKind::ColumnReference:
     {
         const auto &column = static_cast<const BoundColumnExpr &>(expr);
-        if (column.columnIndex >= row.values.size())
+        const EvaluationContext *source = &frame;
+        for (std::uint32_t i = 0; i < column.scopeDepth; ++i)
         {
-            throw std::runtime_error(
-                "Column reference is outside the physical row");
+            source = source->parent;
+            if (!source)
+                throw std::logic_error("Bound column refers to a missing outer row");
         }
-        return row.values[column.columnIndex];
+        if (column.scopeDepth && source->groupKeys)
+        {
+            return source->row.values.at(groupedColumnIndex(*source->groupKeys, column.columnIndex));
+        }
+        return source->row.values.at(column.columnIndex);
     }
 
     case BoundExprKind::FunctionCall:
@@ -756,7 +806,7 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
         arguments.reserve(function.arguments.size());
         for (const auto &argument : function.arguments)
         {
-            arguments.push_back(evaluateValue(*argument, row));
+            arguments.push_back(evaluateValue(*argument, frame, context));
         }
         return evaluateScalarFunction(function, arguments);
     }
@@ -764,7 +814,7 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
     case BoundExprKind::Binary:
     {
         const auto &binary = static_cast<const BoundBinaryExpr &>(expr);
-        Value left = evaluateValue(*binary.left, row);
+        Value left = evaluateValue(*binary.left, frame, context);
 
         if (binary.op == BinaryOperator::And)
         {
@@ -773,7 +823,7 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
             {
                 return false;
             }
-            const SqlTruth rhs = asSqlTruth(evaluateValue(*binary.right, row));
+            const SqlTruth rhs = asSqlTruth(evaluateValue(*binary.right, frame, context));
             if (rhs == SqlTruth::False)
             {
                 return false;
@@ -790,7 +840,7 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
             {
                 return true;
             }
-            const SqlTruth rhs = asSqlTruth(evaluateValue(*binary.right, row));
+            const SqlTruth rhs = asSqlTruth(evaluateValue(*binary.right, frame, context));
             if (rhs == SqlTruth::True)
             {
                 return true;
@@ -801,7 +851,7 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
                     : SqlTruth::False);
         }
 
-        Value right = evaluateValue(*binary.right, row);
+        Value right = evaluateValue(*binary.right, frame, context);
         switch (binary.op)
         {
         case BinaryOperator::Add:
@@ -830,21 +880,57 @@ Value evaluateValue(const BoundExpr &expr, const Row &row)
     }
 
     case BoundExprKind::Unary:
-        return evaluateUnary(static_cast<const BoundUnaryExpr &>(expr), row);
+        return evaluateUnary(static_cast<const BoundUnaryExpr &>(expr), frame, context);
 
     case BoundExprKind::IsNull:
     {
         const auto &isNull = static_cast<const BoundIsNullExpr &>(expr);
         const bool result = std::holds_alternative<std::monostate>(
-            evaluateValue(*isNull.operand, row));
+            evaluateValue(*isNull.operand, frame, context));
         return isNull.negated ? !result : result;
+    }
+
+    case BoundExprKind::ExistsSubquery:
+    {
+        const auto &exists = static_cast<const BoundExistsSubqueryExpr &>(expr);
+        return std::get<Value>(evaluateSubquery(*exists.query, expr.kind(), frame, context));
+    }
+    case BoundExprKind::InSubquery:
+    {
+        const auto &in = static_cast<const BoundInSubqueryExpr &>(expr);
+
+        const auto lhs = evaluateValue(*in.operand, frame, context);
+        const auto &candidates = std::get<std::vector<Value>>(evaluateSubquery(*in.query, expr.kind(), frame, context));
+
+        if (candidates.empty())
+            return Value{false};
+
+        if (std::holds_alternative<std::monostate>(lhs))
+            return Value{std::monostate{}};
+
+        auto result = SqlTruth::False;
+        for (const Value &rhs : candidates)
+        {
+            const auto match = compareValues(BinaryOperator::Eq, lhs, rhs);
+            if (match == SqlTruth::True)
+                return Value{true};
+            if (match == SqlTruth::Unknown)
+                result = SqlTruth::Unknown;
+        }
+        return truthAsValue(result);
+    }
+    case BoundExprKind::ScalarSubquery:
+    {
+        const auto &scalar = static_cast<const BoundScalarSubqueryExpr &>(expr);
+        return std::get<Value>(evaluateSubquery(*scalar.query, expr.kind(), frame, context));
     }
     }
 
     throw std::runtime_error("Unknown bound expression kind");
 }
 
-bool evaluatePredicate(const BoundExpr &expr, const Row &row)
+bool evaluatePredicate(const BoundExpr &expr, const EvaluationContext &frame,
+                       SubqueryContext *subqueries)
 {
-    return asSqlTruth(evaluateValue(expr, row)) == SqlTruth::True;
+    return asSqlTruth(evaluateValue(expr, frame, subqueries)) == SqlTruth::True;
 }

@@ -38,6 +38,10 @@ namespace
             columns.emplace_back(static_cast<BoundColumnExpr &>(expr));
             return;
 
+        case BoundExprKind::ScalarSubquery:
+        case BoundExprKind::ExistsSubquery:
+        case BoundExprKind::InSubquery:
+            throw QueryException(QueryErrorCode::Validation, "Stored subquery expressions are not supported");
         case BoundExprKind::Literal:
             return;
 

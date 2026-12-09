@@ -82,7 +82,7 @@ void ByteWriter::ensureRange(std::size_t offset, std::size_t count) const
 //     }
 
 //     file.write(
-//         reinterpret_cast<const char *>(page.data()),
+//         std::bit_cast<const char *>(page.data()),
 //         static_cast<std::streamsize>(page.size()));
 
 //     if (!file)
@@ -247,28 +247,22 @@ std::vector<std::byte> ValueSerializer::serializeValue(
             throw std::runtime_error("Expected DATE value");
 
         const std::int32_t intValue = std::get<DateValue>(value).daysSinceEpoch;
-        const auto *data = reinterpret_cast<const std::byte *>(&intValue);
-
-        return std::vector<std::byte>(data, data + sizeof(intValue));
+        const auto bytes = std::as_bytes(std::span{&intValue, 1});
+        return {bytes.begin(), bytes.end()};
     }
 
     case DataType::DateTimeOffset:
     {
         if (!std::holds_alternative<DateTimeOffsetValue>(value))
             throw std::runtime_error("Expected DATETIME value");
-        const auto dateTimeOffset = std::get<DateTimeOffsetValue>(value);
-        const std::int64_t intValue = dateTimeOffset.msSinceEpoch;
-        const std::int32_t minutesOffset = dateTimeOffset.minutesOffset;
+        const auto &timestamp = std::get<DateTimeOffsetValue>(value);
+        const auto time = std::as_bytes(std::span{&timestamp.msSinceEpoch, 1});
+        const auto offset = std::as_bytes(std::span{&timestamp.minutesOffset, 1});
 
-        const auto *data = reinterpret_cast<const std::byte *>(&intValue);
-        const auto *offsetData = reinterpret_cast<const std::byte *>(&minutesOffset);
-
-        std::vector<std::byte> result{};
-        result.reserve(sizeof(intValue) + sizeof(minutesOffset));
-
-        result.insert(result.end(), data, data + sizeof(intValue));
-        result.insert(result.end(), offsetData, offsetData + sizeof(minutesOffset));
-
+        std::vector<std::byte> result;
+        result.reserve(time.size() + offset.size());
+        result.insert(result.end(), time.begin(), time.end());
+        result.insert(result.end(), offset.begin(), offset.end());
         return result;
     }
 
@@ -279,9 +273,8 @@ std::vector<std::byte> ValueSerializer::serializeValue(
             throw std::runtime_error("Expected int value");
         }
         const std::int32_t intValue = std::get<std::int32_t>(value);
-        const auto *data = reinterpret_cast<const std::byte *>(&intValue);
-
-        return std::vector<std::byte>(data, data + sizeof(intValue));
+        const auto bytes = std::as_bytes(std::span{&intValue, 1});
+        return {bytes.begin(), bytes.end()};
     }
 
     case DataType::BigInt:
@@ -291,8 +284,8 @@ std::vector<std::byte> ValueSerializer::serializeValue(
             throw std::runtime_error("Expected BIGINT value");
         }
         const std::int64_t integer = std::get<std::int64_t>(value);
-        const auto *data = reinterpret_cast<const std::byte *>(&integer);
-        return std::vector<std::byte>(data, data + sizeof(integer));
+        const auto bytes = std::as_bytes(std::span{&integer, 1});
+        return {bytes.begin(), bytes.end()};
     }
 
     case DataType::Double:
@@ -302,8 +295,8 @@ std::vector<std::byte> ValueSerializer::serializeValue(
             throw std::runtime_error("Expected DOUBLE value");
         }
         const std::float64_t floating = std::get<std::float64_t>(value);
-        const auto *data = reinterpret_cast<const std::byte *>(&floating);
-        return std::vector<std::byte>(data, data + sizeof(floating));
+        const auto bytes = std::as_bytes(std::span{&floating, 1});
+        return {bytes.begin(), bytes.end()};
     }
 
     case DataType::Decimal:
@@ -343,8 +336,8 @@ std::vector<std::byte> ValueSerializer::serializeValue(
         }
 
         const std::string &s = std::get<std::string>(value);
-        const auto *data = reinterpret_cast<const std::byte *>(s.data());
-        return std::vector<std::byte>(data, data + s.size());
+        const auto bytes = std::as_bytes(std::span{s});
+        return {bytes.begin(), bytes.end()};
     }
     case DataType::Null:
     {
@@ -830,13 +823,19 @@ void HeaderPageWriter::writeColumn(const Column &column, std::uint16_t version)
     {
         // Presence bits preserve the distinction between absent limits and zero.
         std::uint8_t flags = 0;
-        if (column.maxLength) flags |= 1;
-        if (column.precision) flags |= 2;
-        if (column.scale) flags |= 4;
+        if (column.maxLength)
+            flags |= 1;
+        if (column.precision)
+            flags |= 2;
+        if (column.scale)
+            flags |= 4;
         writer.writeUnsigned<std::uint8_t>(flags);
-        if (column.maxLength) writer.writeUnsigned<std::uint32_t>(*column.maxLength);
-        if (column.precision) writer.writeUnsigned<std::uint8_t>(*column.precision);
-        if (column.scale) writer.writeUnsigned<std::uint8_t>(*column.scale);
+        if (column.maxLength)
+            writer.writeUnsigned<std::uint32_t>(*column.maxLength);
+        if (column.precision)
+            writer.writeUnsigned<std::uint8_t>(*column.precision);
+        if (column.scale)
+            writer.writeUnsigned<std::uint8_t>(*column.scale);
     }
     writer.writeUnsigned<std::uint8_t>(column.nullable ? 1 : 0);
     writer.writeUnsigned<std::uint32_t>(column.columnIndex);
@@ -1013,6 +1012,10 @@ void ExpressionSerializer::serialize(
 
     switch (expression.kind())
     {
+    case BoundExprKind::ScalarSubquery:
+    case BoundExprKind::ExistsSubquery:
+    case BoundExprKind::InSubquery:
+        throw QueryException(QueryErrorCode::Validation, "Stored subquery expressions are not supported");
     case BoundExprKind::FunctionCall:
         throw QueryException(QueryErrorCode::Validation,
                              "Stored function expressions are not supported");

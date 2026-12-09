@@ -11,6 +11,8 @@
 #include <vector>
 #include <unordered_set>
 
+struct BoundSelect;
+
 #ifdef _MSC_VER
 #include "msvc_stdfloat.hpp"
 #else
@@ -172,7 +174,10 @@ enum class BoundExprKind : std::uint8_t
     FunctionCall,
     Binary,
     Unary,
-    IsNull
+    IsNull,
+    ExistsSubquery,
+    InSubquery,
+    ScalarSubquery
 };
 
 struct BoundExpr
@@ -292,18 +297,20 @@ struct BoundUnaryExpr final : BoundExpr
 
 struct BoundColumnExpr final : BoundExpr
 {
-    BoundColumnExpr(std::uint32_t columnIndex, DataType type)
+    BoundColumnExpr(ColumnId columnIndex, DataType type, std::uint32_t scopeDepth = 0)
         : BoundExpr(BoundExprKind::ColumnReference, type),
-          columnIndex(columnIndex)
+          columnIndex(columnIndex),
+          scopeDepth(scopeDepth)
     {
     }
 
     std::unique_ptr<BoundExpr> clone() const override
     {
-        return std::make_unique<BoundColumnExpr>(columnIndex, type());
+        return std::make_unique<BoundColumnExpr>(columnIndex, type(), scopeDepth);
     }
 
-    std::uint32_t columnIndex;
+    ColumnId columnIndex;
+    std::uint32_t scopeDepth{0}; // Depth of the scope where the column is defined (0 for current scope, 1 for parent scope, etc.)
 };
 
 struct BoundLiteralExpr final : BoundExpr

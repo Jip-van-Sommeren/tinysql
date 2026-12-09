@@ -191,7 +191,7 @@ bool Lexer::isOperatorStart(char c) const
 
 bool Lexer::isKeyword(const std::string &word) const
 {
-    static constexpr std::array<std::string_view, 56> keyWordArray{"SELECT",
+    static constexpr std::array<std::string_view, 58> keyWordArray{"SELECT",
                                                                    "AS",
                                                                    "FROM",
                                                                    "WHERE",
@@ -203,6 +203,8 @@ bool Lexer::isKeyword(const std::string &word) const
                                                                    "DELETE",
                                                                    "GROUP",
                                                                    "INDEX",
+                                                                   "EXISTS",
+                                                                   "IN",
                                                                    "BY",
                                                                    "ORDER",
                                                                    "ASC",

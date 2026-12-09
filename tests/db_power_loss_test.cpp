@@ -4,6 +4,7 @@
 #include "db_test_journal.h"
 #include "db_test_index.h"
 
+#include <bit>
 #include <algorithm>
 #include <cerrno>
 #include <cstdarg>
@@ -147,7 +148,7 @@ namespace
         for (const auto &[name, bytes] : image)
         {
             std::ofstream file(root / name, std::ios::binary);
-            file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            file.write(std::bit_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             require(file.good(), "Cannot install crash image");
         }
     }

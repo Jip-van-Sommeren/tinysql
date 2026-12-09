@@ -523,7 +523,7 @@ namespace
         return value;
     }
 
-    std::string formatExpression(
+    std::optional<std::string> formatExpression(
         const Expr &expr,
         int parentPrecedence = 0,
         bool rightOperand = false)
@@ -579,7 +579,10 @@ namespace
                     {
                         result += ", ";
                     }
-                    result += formatExpression(*function->arguments[i]);
+                    auto argument = formatExpression(*function->arguments[i]);
+                    if (!argument)
+                        return std::nullopt;
+                    result += *argument;
                 }
             }
             return result + ")";
@@ -592,22 +595,29 @@ namespace
                     ? "NOT "
                 : unary->op == UnaryOperator::Negate ? "-"
                                                      : "+";
-            return operatorText + formatExpression(*unary->operand, 80);
+            auto operand = formatExpression(*unary->operand, 80);
+            if (!operand)
+                return std::nullopt;
+            return operatorText + *operand;
         }
 
         if (const auto *isNull = dynamic_cast<const IsNullExpr *>(&expr))
         {
-            return formatExpression(*isNull->operand, 50) +
+            auto operand = formatExpression(*isNull->operand, 50);
+            if (!operand)
+                return std::nullopt;
+            return *operand +
                    (isNull->negated ? " IS NOT NULL" : " IS NULL");
         }
 
         if (const auto *binary = dynamic_cast<const BinaryExpr *>(&expr))
         {
             const int precedence = expressionPrecedence(expr);
-            std::string result =
-                formatExpression(*binary->left, precedence) + " " +
-                binaryOperatorText(binary->op) + " " +
-                formatExpression(*binary->right, precedence, true);
+            auto left = formatExpression(*binary->left, precedence);
+            auto right = formatExpression(*binary->right, precedence, true);
+            if (!left || !right)
+                return std::nullopt;
+            std::string result = *left + " " + binaryOperatorText(binary->op) + " " + *right;
 
             if (precedence < parentPrecedence ||
                 (rightOperand && precedence == parentPrecedence))
@@ -617,41 +627,53 @@ namespace
             return result;
         }
 
+        if (expr.kind() == ExprKind::ScalarSubquery || expr.kind() == ExprKind::ExistsSubquery ||
+            expr.kind() == ExprKind::InSubquery)
+            return std::nullopt;
+
         throw std::runtime_error("Cannot format unsupported expression");
     }
 
     bool containsColumnReference(const BoundExpr &expr)
     {
-        if (dynamic_cast<const BoundColumnExpr *>(&expr))
+        switch (expr.kind())
         {
+        case BoundExprKind::Literal:
+            return false;
+        case BoundExprKind::ColumnReference:
             return true;
-        }
 
-        if (const auto *binary = dynamic_cast<const BoundBinaryExpr *>(&expr))
+        case BoundExprKind::Binary:
         {
+            const auto *binary = static_cast<const BoundBinaryExpr *>(&expr);
             return containsColumnReference(*binary->left) ||
                    containsColumnReference(*binary->right);
         }
 
-        if (const auto *unary = dynamic_cast<const BoundUnaryExpr *>(&expr))
+        case BoundExprKind::Unary:
         {
+            const auto *unary = static_cast<const BoundUnaryExpr *>(&expr);
             return containsColumnReference(*unary->operand);
         }
 
-        if (const auto *function = dynamic_cast<const BoundFunctionCall *>(&expr))
+        case BoundExprKind::FunctionCall:
         {
+            const auto *function = static_cast<const BoundFunctionCall *>(&expr);
             return std::any_of(
                 function->arguments.begin(), function->arguments.end(),
                 [](const auto &argument)
                 { return containsColumnReference(*argument); });
         }
 
-        if (const auto *isNull = dynamic_cast<const BoundIsNullExpr *>(&expr))
+        case BoundExprKind::IsNull:
         {
+            const auto *isNull = static_cast<const BoundIsNullExpr *>(&expr);
             return containsColumnReference(*isNull->operand);
         }
+        default:
 
-        return false;
+            return false;
+        }
     }
 
     bool isArithmeticOperator(BinaryOperator op)
@@ -905,8 +927,8 @@ namespace
     }
 }
 
-QueryValidator::QueryValidator(const Catalog &catalog)
-    : catalog_(catalog), bContext_() {}
+QueryValidator::QueryValidator(const Catalog &catalog, const BindContext *parentContext)
+    : catalog_(catalog), bContext_(parentContext) {}
 
 BoundQuery QueryValidator::validate(const Statement &statement)
 {
@@ -1051,6 +1073,29 @@ BoundTableRef QueryValidator::bindTableRef(const TableRef &tableRef)
 
                 return BoundTableRef{.value = BoundNamedTableRef{value.name, value.alias}};
             }
+            else if constexpr (std::is_same_v<T, DerivedTableRef>)
+            {
+                QueryValidator inner{catalog_};
+                auto boundSelect = inner.validateStatement(value.query);
+                std::vector<Column> derivedTableColumns{};
+                derivedTableColumns.reserve(boundSelect.projections.size());
+                for (const auto &projection : boundSelect.projections)
+                {
+                    auto *columnExpr = static_cast<const BoundColumnExpr *>(projection.expr.get());
+                    if (!columnExpr)
+                    {
+                        throw QueryException(QueryErrorCode::Validation, "Derived table projection must be a column reference");
+                    }
+                    Column column{};
+                    column.name = projection.outputName;
+                    column.type = projection.expr->type();
+                    column.nullable = true; // The projection may produce NULL.
+                    column.columnIndex = static_cast<ColumnId>(derivedTableColumns.size());
+                    derivedTableColumns.push_back(std::move(column));
+                }
+                bContext_.insert(value.alias, value.alias, derivedTableColumns);
+                return BoundTableRef{.value = BoundDerivedTableRef{std::make_unique<BoundSelect>(std::move(boundSelect)), value.alias}};
+            }
             else if constexpr (std::is_same_v<T, JoinTableRef>)
             {
                 auto left = bindTableRef(*value.left);
@@ -1099,13 +1144,14 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
 
     std::vector<BoundSelectItem> projections;
 
-    const auto addColumnProjection = [&projections](const ColumnContext &column)
+    const auto addColumnProjection = [&projections](const ResolvedColumn &resolvedColumn)
     {
         projections.push_back(BoundSelectItem{
             .expr = std::make_unique<BoundColumnExpr>(
-                column.pos,
-                column.column.type),
-            .outputName = column.column.name});
+                resolvedColumn.context.pos,
+                resolvedColumn.context.column.type,
+                resolvedColumn.scopeDepth),
+            .outputName = resolvedColumn.context.column.name});
     };
 
     for (const std::unique_ptr<SelectItem> &item : statement.selectList)
@@ -1114,7 +1160,7 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
         {
             for (const ColumnContext &columnContext : bContext_.wildCardSelect())
             {
-                addColumnProjection(columnContext);
+                addColumnProjection({columnContext, 0});
             }
             continue;
         }
@@ -1122,16 +1168,14 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
         if (const auto *qualifiedWildcard =
                 dynamic_cast<const QualifiedWildcardSelectItem *>(item.get()))
         {
-            if (qualifiedWildcard->qualifierParts.size() != 1 ||
-                !bContext_.resolveTable(qualifiedWildcard->qualifierParts[0]))
+            if (qualifiedWildcard->qualifierParts.size() != 1)
             {
                 throw QueryException(QueryErrorCode::Validation, "Unknown table qualifier in wildcard");
             }
             const auto &name = qualifiedWildcard->qualifierParts[0];
-            for (const ColumnContext &columnContext :
-                 bContext_.qualifiedWildCardSelect(name))
+            for (const auto &column : bContext_.qualifiedWildCardSelect(name))
             {
-                addColumnProjection(columnContext);
+                addColumnProjection(column);
             }
             continue;
         }
@@ -1141,19 +1185,17 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
             const auto *columnExpr =
                 dynamic_cast<const ColumnExpr *>(exprItem->expr.get());
 
+            auto boundExpr = bindExpr(*exprItem->expr, true);
             std::string outputName = exprItem->alias;
             if (outputName.empty() && columnExpr)
-            {
-
-                outputName = bContext_.selectItem(columnExpr->parts).column.name;
-            }
+                outputName = columnExpr->parts.back();
             else if (outputName.empty())
             {
-                outputName = formatExpression(*exprItem->expr);
+                outputName = formatExpression(*exprItem->expr).value_or("");
             }
 
             projections.push_back(BoundSelectItem{
-                .expr = bindExpr(*exprItem->expr, true),
+                .expr = std::move(boundExpr),
                 .outputName = std::move(outputName)});
             continue;
         }
@@ -1250,6 +1292,7 @@ BoundSelect QueryValidator::validateStatement(const SelectStatement &statement)
     }
 
     return BoundSelect{
+        .outerColumns = bContext_.outerColumns,
         .distinct = distinct,
         .projections = std::move(projections),
         .from = std::make_unique<BoundTableRef>(std::move(tableRef)),
@@ -2139,12 +2182,12 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
     if (const auto *column =
             dynamic_cast<const ColumnExpr *>(&expr))
     {
-        const ColumnContext &resolved =
-            bContext_.selectItem(column->parts);
+        const auto resolved = bContext_.resolveScopedColumn(column->parts);
 
         return std::make_unique<BoundColumnExpr>(
-            resolved.pos,
-            resolved.column.type);
+            resolved.context.pos,
+            resolved.context.column.type,
+            resolved.scopeDepth);
     }
 
     if (const auto *number = dynamic_cast<const NumberExpr *>(&expr))
@@ -2523,6 +2566,32 @@ std::unique_ptr<BoundExpr> QueryValidator::bindExpr(
             unary->op,
             std::move(operand),
             resultType);
+    }
+
+    if (expr.kind() == ExprKind::ScalarSubquery)
+    {
+        QueryValidator inner{catalog_, &bContext_};
+        const auto &scalarSubquery = static_cast<const ScalarSubqueryExpr &>(expr);
+        auto boundSelect = inner.validateStatement(scalarSubquery.query);
+        if (boundSelect.projections.size() != 1)
+            throw QueryException(QueryErrorCode::Validation, "SCALAR subquery must return exactly one column");
+        return std::make_unique<BoundScalarSubqueryExpr>(std::make_shared<BoundSelect>(std::move(boundSelect)));
+    }
+    if (expr.kind() == ExprKind::ExistsSubquery)
+    {
+        QueryValidator inner{catalog_, &bContext_};
+        const auto &existsSubquery = static_cast<const ExistsSubqueryExpr &>(expr);
+        auto boundSelect = inner.validateStatement(existsSubquery.query);
+        return std::make_unique<BoundExistsSubqueryExpr>(std::make_shared<BoundSelect>(std::move(boundSelect)));
+    }
+    if (expr.kind() == ExprKind::InSubquery)
+    {
+        QueryValidator inner{catalog_, &bContext_};
+        const auto &inSubquery = static_cast<const InSubqueryExpr &>(expr);
+        auto boundSelect = inner.validateStatement(inSubquery.query);
+        if (boundSelect.projections.size() != 1)
+            throw QueryException(QueryErrorCode::Validation, "IN subquery must return exactly one column");
+        return std::make_unique<BoundInSubqueryExpr>(bindExpr(*inSubquery.operand, allowAggregates), std::make_shared<BoundSelect>(std::move(boundSelect)));
     }
 
     throw std::runtime_error("Unsupported expression");

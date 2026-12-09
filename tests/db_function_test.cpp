@@ -194,6 +194,25 @@ namespace
 
     void testAggregates(Database &database)
     {
+        check("Anonymous subquery projections", [&] {
+            const auto result = database.executeSql(
+                "SELECT (SELECT MAX(id) FROM samples), EXISTS (SELECT number FROM empty_samples), "
+                "id IN (SELECT id FROM samples), -(SELECT MAX(id) FROM samples) AS negated, "
+                "ABS(id + (SELECT MAX(id) FROM samples)) IS NULL FROM samples WHERE id = 1;");
+            require(result.columns.size() == 5 && result.rows.size() == 1, "Incorrect result shape");
+            for (const auto i : {0, 1, 2, 4})
+                require(result.columns.at(i).name.empty(), "Expected an anonymous column");
+            require(result.columns.at(3).name == "negated", "Lost explicit alias");
+            require(result.rows.front().values == std::vector<Value>{6, false, true, -6, false},
+                    "Incorrect subquery result");
+        });
+        checkQueries(database, {
+            {"SELECT SUM(id + (SELECT MAX(id) FROM samples)) AS total FROM samples;",
+             {{int64_t{57}}}},
+            {"SELECT id FROM samples WHERE id IN (SELECT id FROM samples WHERE id = 2) "
+             "AND EXISTS (SELECT id FROM samples) AND (SELECT number FROM empty_samples) IS NULL;",
+             {{2}}}
+        });
         checkQueries(database, {{"SELECT COUNT(*), COUNT(number), COUNT(label), COUNT(NULL), SUM(number), SUM(big) FROM samples;",
                                  {{int64_t{6}, int64_t{3}, int64_t{5}, int64_t{0}, int64_t{11}, int64_t{5000000006}}},
                                  {DataType::BigInt, DataType::BigInt, DataType::BigInt, DataType::BigInt, DataType::BigInt, DataType::BigInt}},
@@ -271,6 +290,36 @@ namespace
         checkRejection(database, "SELECT ABS(DISTINCT number) FROM samples;", QueryErrorCode::Validation);
     }
 
+    void testCorrelated(Database &database)
+    {
+        checkQueries(database, {
+            {"SELECT o.id FROM samples AS o WHERE EXISTS "
+             "(SELECT i.id FROM samples AS i WHERE i.id = o.id AND i.grp = 2) ORDER BY o.id;", {{4}}},
+            {"SELECT o.id, o.number IN (SELECT i.number FROM samples AS i WHERE i.id = o.id AND i.grp = 1) "
+             "FROM samples AS o ORDER BY o.id;",
+             {{1, null}, {2, true}, {3, true}, {4, false}, {5, false}, {6, false}}},
+            {"SELECT (SELECT d.* FROM samples LIMIT 1) FROM (SELECT id FROM samples) AS d ORDER BY d.id LIMIT 2;",
+             {{1}, {2}}},
+            {"SELECT (SELECT (SELECT o.id FROM samples LIMIT 1) FROM samples LIMIT 1) "
+             "FROM samples AS o ORDER BY o.id;", {{1}, {2}, {3}, {4}, {5}, {6}}},
+            {"SELECT (SELECT o.id FROM samples AS o ORDER BY o.id DESC LIMIT 1) "
+             "FROM samples AS o ORDER BY o.id LIMIT 2;", {{6}, {6}}},
+            {"SELECT (SELECT SUM(o.id + i.id) FROM samples AS i WHERE i.id = o.id) "
+             "FROM samples AS o ORDER BY o.id LIMIT 2;", {{int64_t{2}}, {int64_t{4}}}},
+            {"SELECT (SELECT COUNT(*) FROM samples AS i JOIN samples AS j "
+             "ON j.id = i.id AND j.grp = o.grp) FROM samples AS o ORDER BY o.id;",
+             {{int64_t{3}}, {int64_t{3}}, {int64_t{3}}, {int64_t{1}}, {int64_t{2}}, {int64_t{2}}}},
+            {"SELECT (SELECT o.grp FROM samples LIMIT 1) AS g FROM samples AS o GROUP BY o.grp "
+             "HAVING (SELECT o.grp FROM samples LIMIT 1) > 1 ORDER BY g DESC;", {{3}, {2}}},
+            {"SELECT (SELECT i.id FROM samples AS i WHERE i.id = o.number) FROM samples AS o "
+             "WHERE o.id = 1;", {{null}}}
+        });
+        checkRejection(database, "SELECT (SELECT o.id FROM samples LIMIT 1) FROM samples AS o GROUP BY o.grp;",
+                       QueryErrorCode::Validation);
+        checkRejection(database, "SELECT * FROM samples AS o CROSS JOIN (SELECT o.id FROM samples) AS d;",
+                       QueryErrorCode::Validation);
+    }
+
     void testValidation(Database &database)
     {
         for (const std::string name : {"COUNT", "SUM", "AVG", "MIN", "MAX", "ABS", "ROUND", "LOWER", "UPPER"})
@@ -314,7 +363,7 @@ try
 {
     const std::string group = argc == 1 ? "all" : argv[1];
     require(argc <= 2 && (group == "all" || group == "text" || group == "numeric" ||
-                          group == "aggregate" || group == "distinct" || group == "validation"),
+                          group == "aggregate" || group == "distinct" || group == "correlated" || group == "validation"),
             "Unknown test group");
     TestDirectory directory{"db-functions"};
     auto database = Database::create(directory.path / "db", "functions");
@@ -336,6 +385,8 @@ try
         testAggregates(database);
     if (group == "all" || group == "distinct")
         testDistinct(database);
+    if (group == "all" || group == "correlated")
+        testCorrelated(database);
     if (group == "all" || group == "validation")
         testValidation(database);
     std::cout << group << ": " << checks << " checks, " << failures << " failures\n";

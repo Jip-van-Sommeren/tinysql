@@ -25,7 +25,7 @@ std::string ByteReader::readString()
     if (length != 0)
     {
         result.assign(
-            reinterpret_cast<const char *>(buffer.data() + start), length);
+            std::bit_cast<const char *>(buffer.data() + start), length);
     }
 
     pos = start + length;
@@ -328,6 +328,10 @@ std::unique_ptr<BoundExpr> HeaderPageDecoder::decodeExpression()
 
     switch (kind)
     {
+    case BoundExprKind::ScalarSubquery:
+    case BoundExprKind::ExistsSubquery:
+    case BoundExprKind::InSubquery:
+        throw std::runtime_error("Stored subquery expressions are not supported");
     case BoundExprKind::FunctionCall:
         throw std::runtime_error(
             "Stored function expressions are not supported");
@@ -558,10 +562,9 @@ Value ValueDeserializer::decodeVariable(
         std::vector<std::byte> bytes =
             decoder.readBytesAt(absoluteOffset, length);
 
-        const char *chars =
-            reinterpret_cast<const char *>(bytes.data());
-
-        return std::string(chars, chars + bytes.size());
+        if (bytes.empty())
+            return std::string{};
+        return std::string(std::bit_cast<const char *>(bytes.data()), bytes.size());
     }
 
     default:

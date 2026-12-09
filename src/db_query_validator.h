@@ -14,6 +14,8 @@
 #include <tuple>
 #include <utility>
 #include <variant>
+#include <iterator>
+#include <set>
 
 #include "db_storage.h"
 #include "db_sql_parser.h"
@@ -28,6 +30,12 @@ struct ColumnContext
     std::uint32_t pos;
 };
 
+struct ResolvedColumn
+{
+    const ColumnContext &context;
+    std::uint32_t scopeDepth;
+};
+
 struct TableContext
 {
     std::string tableName;
@@ -37,23 +45,41 @@ struct TableContext
     std::vector<BoundConstraint> constraints;
 };
 
+using OuterColumns = std::set<std::pair<std::uint32_t, ColumnId>>;
+
 struct BindContext
 {
 private:
     std::size_t columnCount_{0};
     std::vector<TableContext> tables_;
+    const BindContext *parent_{nullptr};
+
+    ResolvedColumn resolved(const ColumnContext &column, std::uint32_t depth) const
+    {
+        // A grandparent reference also makes the intervening query correlated.
+        const BindContext *scope = this;
+        for (auto remaining = depth; remaining > 0; --remaining, scope = scope->parent_)
+            scope->outerColumns.emplace(remaining, column.pos);
+        return ResolvedColumn{column, depth};
+    }
 
     std::size_t tableIndex(const std::string &qualifier) const
     {
-        for (std::size_t i = 0; i < tables_.size(); ++i)
+
+        auto it = std::find_if(tables_.begin(), tables_.end(), [&](const TableContext &table)
+                               { return table.alias == qualifier; });
+        if (it != tables_.end())
         {
-            if (tables_[i].alias == qualifier)
-                return i;
+            return std::distance(tables_.begin(), it);
         }
         throw QueryException(QueryErrorCode::Validation, "Unknown table: " + qualifier);
     }
 
 public:
+    explicit BindContext(const BindContext *parent = nullptr)
+        : parent_(parent)
+    {
+    }
     void insert(
         const std::string &tableName,
         const std::optional<std::string> &alias,
@@ -89,6 +115,71 @@ public:
         const HeaderPage &schema)
     {
         insert(tableName, alias, schema.columns, schema.constraints);
+    }
+
+    mutable OuterColumns outerColumns;
+
+    ResolvedColumn resolveScopedColumn(
+        const std::vector<std::string> &parts) const
+    {
+        if (parts.size() != 1 && parts.size() != 2)
+        {
+            throw QueryException(
+                QueryErrorCode::Validation,
+                "Unsupported column reference");
+        }
+
+        const BindContext *current = this;
+        std::uint32_t depth = 0;
+
+        while (current)
+        {
+            if (parts.size() == 2)
+            {
+                // Qualified column reference.
+                if (current->resolveTable(parts[0]))
+                {
+                    return resolved(current->resolveColumnContext(parts[1], parts[0]), depth);
+                }
+            }
+            else
+            {
+                // Unqualified column reference.
+                const ColumnContext *match = nullptr;
+
+                for (const auto &table : current->tables_)
+                {
+                    for (const auto &column : table.columns)
+                    {
+                        if (column.column.name == parts[0])
+                        {
+                            if (match)
+                            {
+                                throw QueryException(
+                                    QueryErrorCode::Validation,
+                                    "Ambiguous column name: " + parts[0]);
+                            }
+
+                            match = &column;
+                        }
+                    }
+                }
+
+                if (match)
+                {
+                    return resolved(*match, depth);
+                }
+            }
+
+            current = current->parent_;
+            ++depth;
+        }
+
+        if (parts.size() == 2)
+            throw QueryException(QueryErrorCode::Validation, "Unknown table: " + parts[0]);
+        throw QueryException(
+            QueryErrorCode::Validation,
+            "Unknown column: " + parts.back());
     }
 
     bool resolveTable(const std::string &qualifier) const
@@ -141,9 +232,20 @@ public:
         return columns;
     }
 
-    const std::vector<ColumnContext> &qualifiedWildCardSelect(const std::string &qualifier) const
+    std::vector<ResolvedColumn> qualifiedWildCardSelect(const std::string &qualifier) const
     {
-        return getColumns(qualifier);
+        std::uint32_t depth = 0;
+        for (auto scope = this; scope; scope = scope->parent_, ++depth)
+        {
+            if (scope->resolveTable(qualifier))
+            {
+                std::vector<ResolvedColumn> result;
+                for (const auto &column : scope->getColumns(qualifier))
+                    result.push_back(resolved(column, depth));
+                return result;
+            }
+        }
+        throw QueryException(QueryErrorCode::Validation, "Unknown table qualifier in wildcard");
     }
 
     const ColumnContext &selectItem(const std::vector<std::string> &parts) const
@@ -155,21 +257,41 @@ public:
     const ColumnContext &resolveColumnContext(const std::string &name, const std::string &qualifier) const
     {
         const auto &columns = getColumns(qualifier);
-        const auto column = std::find_if(columns.begin(), columns.end(), [&](const ColumnContext &c)
-                                         { return c.column.name == name; });
-        if (column == columns.end())
-            throw QueryException(QueryErrorCode::Validation, std::format("Unknown column '{}.{}'", qualifier, name));
-        return *column;
+        const auto matchesName = [&](const ColumnContext &c)
+        {
+            return c.column.name == name;
+        };
+
+        const auto first = std::find_if(columns.begin(), columns.end(), matchesName);
+        if (first == columns.end())
+            throw QueryException(QueryErrorCode::Validation,
+                                 std::format("Unknown column '{}.{}'", qualifier, name));
+
+        if (std::find_if(std::next(first), columns.end(), matchesName) != columns.end())
+            throw QueryException(QueryErrorCode::Validation,
+                                 std::format("Ambiguous column '{}.{}'", qualifier, name));
+
+        return *first;
     }
 
     ColumnContext &resolveColumnContext(const std::string &name, const std::string &qualifier)
     {
         auto &columns = tables_[tableIndex(qualifier)].columns;
-        const auto column = std::find_if(columns.begin(), columns.end(), [&](const ColumnContext &c)
-                                         { return c.column.name == name; });
-        if (column == columns.end())
-            throw QueryException(QueryErrorCode::Validation, std::format("Unknown column '{}.{}'", qualifier, name));
-        return *column;
+        const auto matchesName = [&](const ColumnContext &c)
+        {
+            return c.column.name == name;
+        };
+
+        const auto first = std::find_if(columns.begin(), columns.end(), matchesName);
+        if (first == columns.end())
+            throw QueryException(QueryErrorCode::Validation,
+                                 std::format("Unknown column '{}.{}'", qualifier, name));
+
+        if (std::find_if(std::next(first), columns.end(), matchesName) != columns.end())
+            throw QueryException(QueryErrorCode::Validation,
+                                 std::format("Ambiguous column '{}.{}'", qualifier, name));
+
+        return *first;
     }
 
     const ColumnContext &resolveColumnContext(std::uint32_t columnId, const std::string &qualifier) const
@@ -308,11 +430,24 @@ struct BoundJoinTableRef
     {
     }
 };
+struct BoundSelect;
+struct BoundDerivedTableRef
+{
+    std::unique_ptr<BoundSelect> query;
+    std::string alias;
+
+    BoundDerivedTableRef(std::unique_ptr<BoundSelect> query, std::string alias)
+        : query(std::move(query)), alias(std::move(alias))
+    {
+    }
+};
+
 struct BoundTableRef
 {
     std::variant<
         BoundNamedTableRef,
-        BoundJoinTableRef>
+        BoundJoinTableRef,
+        BoundDerivedTableRef>
         value;
 };
 
@@ -343,6 +478,7 @@ struct BoundOrderByItem
 
 struct BoundSelect
 {
+    OuterColumns outerColumns{};
     // std::string tableName;
     bool distinct = false;
 
@@ -361,6 +497,55 @@ struct BoundSelect
     std::optional<std::int64_t> limit;
 
     std::optional<std::int64_t> offset;
+};
+
+struct BoundExistsSubqueryExpr : BoundExpr
+{
+    std::shared_ptr<const BoundSelect> query;
+
+    explicit BoundExistsSubqueryExpr(std::shared_ptr<const BoundSelect> query)
+        : BoundExpr(BoundExprKind::ExistsSubquery, DataType::Boolean),
+          query(std::move(query))
+    {
+    }
+
+    std::unique_ptr<BoundExpr> clone() const override
+    {
+        return std::make_unique<BoundExistsSubqueryExpr>(query);
+    }
+};
+
+struct BoundInSubqueryExpr : BoundExpr
+{
+    std::shared_ptr<const BoundSelect> query;
+    std::unique_ptr<BoundExpr> operand;
+
+    BoundInSubqueryExpr(std::unique_ptr<BoundExpr> operand, std::shared_ptr<const BoundSelect> query)
+        : BoundExpr(BoundExprKind::InSubquery, DataType::Boolean),
+          query(std::move(query)), operand(std::move(operand))
+    {
+    }
+
+    std::unique_ptr<BoundExpr> clone() const override
+    {
+        return std::make_unique<BoundInSubqueryExpr>(operand->clone(), query);
+    }
+};
+
+struct BoundScalarSubqueryExpr : BoundExpr
+{
+    std::shared_ptr<const BoundSelect> query;
+
+    explicit BoundScalarSubqueryExpr(std::shared_ptr<const BoundSelect> query)
+        : BoundExpr(BoundExprKind::ScalarSubquery, query->projections.front().expr->type()),
+          query(std::move(query))
+    {
+    }
+
+    std::unique_ptr<BoundExpr> clone() const override
+    {
+        return std::make_unique<BoundScalarSubqueryExpr>(query);
+    }
 };
 
 struct BoundDelete
@@ -474,7 +659,7 @@ enum class SerializedExprType : std::uint8_t
 class QueryValidator
 {
 public:
-    explicit QueryValidator(const Catalog &Catalog);
+    explicit QueryValidator(const Catalog &catalog, const BindContext *parentContext = nullptr);
 
     BoundQuery validate(const Statement &statement);
 
